@@ -154,10 +154,7 @@ class PromptInjectionDetector:
                 )
         return InjectionResult(verdict="CLEAN")
 
-    # ------------------------------------------------------------------
-    # 向后兼容接口
-    # ------------------------------------------------------------------
-
+    #未来删掉这些向兼兼容接口
     def detect(self, text: str) -> bool:
         """简化接口：True = 检测到注入（INJECTED 或 SUSPICIOUS）。"""
         return self.check(text).verdict != "CLEAN"
