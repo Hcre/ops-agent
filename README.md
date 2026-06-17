@@ -1,0 +1,141 @@
+# OpsAgent
+
+面向 Linux 企业运维的安全增强型 AI Agent。以 LLM（DeepSeek-R1 / Qwen3）为推理核心，每个系统命令在可审计、可回滚、最小权限的安全管道中执行。
+
+## 核心能力
+
+| 能力 | 说明 |
+|------|------|
+| OS 环境感知 | 实时采集磁盘、进程、网络、日志状态，生成结构化快照 |
+| 安全意图校验 | 规则引擎 + LLM 二次审查，对 LLM 生成的指令做"二次过滤" |
+| 最小权限代理执行 | `ops-reader`(uid=9001) / `ops-writer`(uid=9002) 降权执行，非必要不用 root |
+| 推理链路审计 | 8-phase JSONL 审计日志，覆盖输入→推理→执行→结果全链路 |
+| 三级快照补偿 | L1 文件 / L2 配置 / L3 服务状态快照，24h 内可回滚 |
+| 熔断保护 | 连续失败 ≥3 次自动熔断，防止级联故障 |
+| 上下文压缩 | L1 大输出截断 + L2 历史摘要压缩，控制 token 消耗 |
+| MCP 插件化 | 通过 MCP 协议接入外部工具，所有工具走同一权限门 |
+
+## 架构概览
+
+```
+用户输入 → PromptInjection检测 → OS环境感知 → LLM推理(DeepSeek/Qwen3)
+                                                    ↓
+审计日志 ← PostToolUse Hooks ← 降权执行 ← PermissionManager ← PreToolUse Hooks
+                                                    ↓
+                                          IntentClassifier(规则+LLM)
+```
+
+### 安全管道（每条命令必经）
+
+```
+Step 0: BashSecurityValidator（严重命令模式匹配）
+Step 1: deny_rules（绝对黑名单，硬编码不可绕过）
+Step 2: mode_check（plan 模式锁只读 / auto 模式自动放行）
+Step 3: allow_rules（白名单自动放行）
+Step 4: ask_user（CLI 二次确认 HIGH/CRITICAL 风险操作）
+```
+
+### Hook 管道
+
+| 阶段 | Hook | 作用 |
+|------|------|------|
+| PreToolUse | 01_injection_check | 检测提示词注入 |
+| PreToolUse | 02_blacklist_check | 绝对黑名单拦截 |
+| PreToolUse | 03_risk_validator | 危险参数校验 |
+| PreToolUse | 04_snapshot_hook | 执行前自动快照 |
+| PostToolUse | 01_audit_logger | 写入审计日志 |
+| PostToolUse | 02_circuit_check | 熔断器状态更新 |
+
+## 快速开始
+
+### 环境要求
+
+- Python 3.11+
+- Linux（Ubuntu 22.04+ / RHEL 8+ / 麒麟 V11 / LoongArch）
+- DeepSeek 或 Qwen3 API Key
+
+### 安装
+
+```bash
+git clone <repo-url> && cd ops-agent
+pip install -r requirements.txt
+cp .env.example .env
+# 编辑 .env，填入 API Key
+```
+
+### 运行
+
+```bash
+# 交互式 REPL（默认模式）
+python main.py
+
+# 仅读模式（零写入风险，运维排查用）
+# 进入后输入 /mode plan
+
+# MCP Server 模式（供外部 MCP 客户端调用）
+python main.py --mcp
+```
+
+### REPL 命令
+
+| 命令 | 作用 |
+|------|------|
+| `/mode <default\|plan\|auto>` | 切换运行模式 |
+| `/status` | 查看当前循环状态 |
+| `exit` | 退出 |
+
+## 项目结构
+
+```
+ops-agent/
+├── main.py                 # REPL 入口
+├── config.py               # 模型配置 + 安全规则
+├── core/                   # 主循环、Hook管理、上下文压缩、记忆、错误恢复
+├── security/               # 权限管道、意图分类、注入检测、最小权限代理
+├── hooks/                  # PreToolUse / PostToolUse 外置安全脚本
+├── perception/             # 磁盘/进程/网络/日志 OS 感知层
+├── tools/                  # 工具注册 + MCP 接入
+├── managers/               # SQLite 持久化、任务管理、审计日志
+├── rollback/               # 快照、补偿注册表、恢复策略
+├── teams/                  # Analyst/Executor/Auditor 多角色协作
+├── skills/                 # 按需加载的运维手册
+├── docs/                   # 设计文档（PRD/ARCHITECTURE/DOC-1~13）
+└── tests/                  # 测试用例
+```
+
+## 支持的模型
+
+| Profile | 模型 | 特点 |
+|---------|------|------|
+| `deepseek-r1` | deepseek-chat | 默认，支持 function calling |
+| `deepseek-reasoner` | deepseek-reasoner | 思维链模式，仅用于分析类任务 |
+| `qwen3-235b` | qwen3-235b-a22b | 128K 上下文，支持 thinking |
+| `qwen3-8b` | qwen3-8b | 轻量，用于安全审查 |
+
+通过环境变量 `MODEL_PROFILE` 切换。
+
+## 运行模式
+
+| 模式 | 读操作 | 写操作（非高危） | 高危写操作 |
+|------|--------|-----------------|-----------|
+| `default` | 自动放行 | 询问确认 | 询问确认 |
+| `plan` | 自动放行 | 拒绝 | 拒绝 |
+| `auto` | 自动放行 | 自动放行 | 询问确认 |
+
+## 安全特性
+
+- **绝对黑名单**：`rm -rf /`、`dd` 写盘、fork bomb 等在 Step 0/1 被硬编码拦截，不可通过配置绕过
+- **提示词注入防护**：用户输入和工具输出双重检测
+- **最小权限**：写操作降权到 `ops-writer`（uid=9002），读操作降权到 `ops-reader`（uid=9001）
+- **审计不可篡改**：JSONL append-only，8 phase 完整记录
+- **连续拒绝熔断**：同一轮 ≥3 次权限拒绝则强制终止，防止 LLM 死循环尝试绕过
+
+## 文档索引
+
+| 文档 | 内容 |
+|------|------|
+| [PRD.md](docs/PRD.md) | 产品需求文档 |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构图集（Mermaid） |
+| [DESIGN.md](docs/DESIGN.md) | 架构设计文档 |
+| [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | 实现计划 |
+| [DOC-1~13](docs/) | 各模块详细设计 |

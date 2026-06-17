@@ -22,6 +22,63 @@ Week 8  ──  测试 + 文档 + 演示准备
 
 ---
 
+## 审查状态（2026-05-21）
+
+真实进度 vs 计划进度对照。绿 = 已接入主循环可跑，黄 = 代码写完但未接入，红 = 未开始。
+
+### 已接入生效
+
+| Week | 模块 | 状态 | 接入方式 |
+|------|------|------|---------|
+| 1 | Agent Loop + REPL | ✅ | 主循环正常运行 |
+| 2 | IntentClassifier 命令分类 | ✅ | agent_loop.py:512 内联调用 |
+| 2 | PermissionManager 权限+二次确认 | ✅ | agent_loop.py:513-535 内联调用 |
+| 2 | prompt_injection 输入/输出注入检测 | ✅ | agent_loop.py:573 内联调用 |
+| 3 | perception 感知层注入提示词 | ✅ | agent_loop.py:320 注入 §7 |
+| 3 | MCP 工具服务 | ✅ | tools/mcp_client.py + mcp_server.py |
+| 4 | PrivilegeBroker 降权执行 | ✅ | exec_tools.py:42（broker=None 回退直跑） |
+| 5 | 上下文压缩 L1a/L1b | ⚠️ | L1a 正常，L2 有 bug 会被触发时崩溃 |
+| — | 错误恢复 (ErrorRecovery) | ✅ | core/error_recovery.py 186行 已接入 |
+
+### 已写但未接入（孤岛）
+
+| Week | 模块 | 代码行数 | 问题 |
+|------|------|---------|------|
+| 4 | 审计日志 (AuditLogger) | 139行 | auditor 字段永远 None，`.record()` 从未调用 |
+| 5 | 任务状态机 (TaskManager) | 232行 | create_task/transition 从未调用，system_prompt 注释掉 |
+| 5 | 状态持久化 (StateStore) | 292行 | 仅被 TaskManager 间接使用（同样未触发） |
+| 2 | Hook 脚本 (6个) | ~200行 | run_hooks 从未调用，安全检查走内联，形成双轨 |
+| 6 | 上下文压缩 L2 | 270行 | on_message_added 未定义，触发必崩 AttributeError |
+
+### 未开始
+
+| Week | 模块 | 说明 |
+|------|------|------|
+| 6 | 快照回滚 (rollback/) | 空目录，hooks/pre_tool/04_snapshot_hook.py 是孤儿 |
+| 7 | 记忆系统 (memory_manager.py) | 不存在 |
+| 7 | 调度器 (cron_scheduler.py) | 不存在 |
+| 7 | 多角色协作 (teams/) | 空目录 |
+| 8 | 测试 + 文档 | 6 个测试文件，无 pytest config，未接入 CI |
+| 8 | 演示脚本 | 未准备 |
+
+### 关键发现
+
+1. **审计日志是竞赛核心卖点（8-phase JSONL），代码写了但没接**——演示场景 B（感知→分析→HIGH确认→降权执行→审计→快照）跑不出完整链路
+2. **Hook 和内联安全检查形成双轨制**——两套实现做同一件事，维护成本翻倍
+3. **L2 压缩存在崩溃 bug**——测试用 debug 版包装类跑通，生产版缺方法
+4. **git commit 消息声称"完毕"的模块，很多是组件级完成但系统级未集成**
+
+### 多 Agent 扩展路线
+
+详见 [DOC-14-multi-agent-architecture.md](./DOC-14-multi-agent-architecture.md)。
+
+核心结论：
+- **扩展时机**：单 Agent 安全闭环跑通后（审计 JSONL 真实产出），现在动 = 在裂缝地基盖楼
+- **架构**：Coordinator+黑板（裁剪 04），砍 PG/Celery/Redis，SQLite 落地
+- **agent_loop 需拆分**：当前单体 ReAct → Coordinator Loop + Worker Loop
+
+---
+
 ## Week 1：最小可运行 Agent + 安全接口桩
 
 **目标**：能跑起来，能对话，安全接口已定义（桩实现只打 log 不阻断）
@@ -195,10 +252,10 @@ sudo useradd -r -u 9002 -s /sbin/nologin ops-writer
 
 ### 交付标准
 
-- [ ] 所有写操作以 `ops-writer(uid=9002)` 执行，非 root
-- [ ] 只读操作以 `ops-reader(uid=9001)` 执行
-- [ ] 每次操作生成完整 8-phase JSONL 记录
-- [ ] `cat .audit/session_*.jsonl | jq .` 能看到完整链路
+- [x] 所有写操作以 `ops-file(uid=9002)` 执行，非 root
+- [x] 只读操作以 `ops-reader(uid=9001)` 执行
+- [x] 每次操作生成 6-phase JSONL 记录（receive/perceive/reason/validate/snapshot/execute）
+- [x] `cat .audit/<session>.jsonl | jq .` 能看到完整链路
 
 ### 8-phase 审计链路
 

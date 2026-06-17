@@ -245,8 +245,31 @@ class AgentLoop:
 
     async def _handle_message(self, user_input: str, state: LoopState) -> str:
         """处理单条用户输入，返回最终回答。"""
+        # 每次新问题重置轮次计数（turn_count 是单次对话的轮次，不是 session 累计）
+        state.turn_count = 0
         # --- 官方建议：每个新问题开始前，清理历史消息中的推理内容 ---
         self._clear_reasoning_history(state.messages)
+
+        # 上下文压缩：L1b + 周期重算 token + L2 阈值检查
+        self._compressor.micro_compact(state.messages)
+        self._compressor.recount_if_due(state.messages)
+        if self._compressor.token_count > self._compressor.COMPACT_TOKEN_THRESHOLD:
+            async def _summarize(prompt: str) -> str:
+                profile = self.config.get_security_reviewer_profile()
+                client = AsyncOpenAI(
+                    api_key=os.environ[profile["api_key_env"]],
+                    base_url=profile["base_url"],
+                    timeout=30.0,
+                )
+                resp = await client.chat.completions.create(
+                    model=profile["model_id"],
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0, max_tokens=500,
+                )
+                return resp.choices[0].message.content or ""
+            state.messages = await self._compressor.compact_history(
+                state.messages, _summarize)
+
         # Phase 1: 输入防御
         intent_result = await self._phase1_defend(user_input, state)
         if not intent_result:
@@ -559,11 +582,17 @@ class AgentLoop:
                     elapsed_ms=elapsed_ms,
                 )
 
+            # L1a: 大输出截断
+            compressed_output = self._compressor.maybe_persist(
+                op_id=str(uuid.uuid4())[:8], output=raw_output,
+                tool_name=tool_name,
+                cmd=tool_args.get("cmd", ""),
+            )
             return ToolResult(
                 tool_call_id=tool_call.id,
                 tool_name=tool_name,
                 success=True,
-                output=raw_output,
+                output=compressed_output,
                 elapsed_ms=elapsed_ms,
             )
         except Exception as e:
@@ -639,8 +668,12 @@ class AgentLoop:
         return await self._ui.confirm("确认执行?")
 
     async def _phase0_init(self) -> None:
-        """Phase 0: 启动初始化（Week 5+ 填充持久化恢复）。"""
-        pass
+        """Phase 0: 启动初始化。"""
+        from core.context_compressor import ContextCompressor
+        self._compressor = ContextCompressor(
+            session_id=str(uuid.uuid4()),
+            output_dir=self.config.audit_dir or ".task_outputs",
+        )
 
     # ------------------------------------------------------------------
     # REPL 命令处理器（注册到 repl_commands 字典）

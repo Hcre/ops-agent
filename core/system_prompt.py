@@ -40,6 +40,7 @@ CORE_PROMPT = """\
 - 系统清理、服务管理（需确认）
 - 配置文件查看与修改（需确认）
 - 故障诊断与根因分析
+- 其他等
 
 ## 禁止行为
 - 不执行绝对黑名单中的命令（rm -rf /、fork bomb 等）
@@ -52,6 +53,7 @@ TOOL_USAGE_PROMPT = """\
 - 优先使用只读工具收集信息，再决定是否需要写操作
 - 每次工具调用前，在思考中说明目的和预期结果
 - 工具执行失败时，分析原因后再决定是否重试
+- 若遇到 <persisted-output> 标记且预览信息不足以判断，可用 exec_bash cat 读取完整路径
 """
 
 
@@ -92,6 +94,8 @@ class SystemPromptBuilder:
         lines.append(f"- 权限模式: {state.permission_mode}")
         lines.append(f"- 会话轮次: {state.turn_count}")
 
+        
+        #未来拒绝旧格式兼容，直接新版本
         # 新格式：perception 是 ContextBuilder.build_prompt_section() 返回的字符串
         if isinstance(perception, str) and perception.strip():
             if state.turn_count <= 1:

@@ -90,8 +90,8 @@ class AgentConfig:
         default_factory=lambda: os.getenv("AGENT_MODE", "default")  # type: ignore
     )
 
-    # 主循环限制
-    max_turns: int = 50
+    # 主循环限制（单次对话的最大推理轮次，每次新问题重置）
+    max_turns: int = 100
     max_recovery_attempts: int = 3
 
     # 错误恢复（s11）

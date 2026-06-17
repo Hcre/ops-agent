@@ -1,17 +1,12 @@
 # OpsAgent
 
+
+
+##第一性原则
+不要谄媚。不要夸我想法好，不要说[这是一个很好的问题]、不要开头加[当然可以]。给我真实判断--方案有问题第一时间指出
+
 面向 Linux 企业运维的安全 AI Agent，基于 s01-s19 架构哲学。  
-模型：DeepSeek-R1 / Qwen3（OpenAI 兼容接口）｜架构：Hook 外置安全管道 + 最小权限执行 + 三级回滚
 
-## 模型路由规则（省钱）
-
-**Haiku 做，不用问**：读文件、搜索代码、查目录结构、运行测试、格式检查、写简单 stub  
-**Sonnet（主模型）做**：架构决策、复杂调试、跨文件设计、用户明确要求推理的任务
-
-```
-凡是 Read / Grep / Glob / Bash（只读命令）→ 派 model: haiku 的 Agent subagent
-凡是需要判断"怎么做"→ 主模型自己来
-```
 
 ## 目录速查
 
@@ -22,11 +17,11 @@
 | `security/` | PermissionManager / IntentClassifier / PrivilegeBroker | s07 + OpsAgent |
 | `perception/` | 磁盘 / 进程 / 网络 / 日志 OS 感知 | s01 感知端 |
 | `tools/` | 工具注册 + MCP 接入（ToolUseContext 总线）| s02, s02a, s19 |
-| `managers/` | SQLite 持久化 / TaskRecord（工作图）/ RuntimeTaskState（执行槽）/ 审计日志 | s03, s12, s13 |
+| `managers/` | SQLite 持久化 / TaskRecord（工作图）/ 审计日志 / 上下文压缩 | s03, s12, s13, s06 |
 | `rollback/` | 快照 / 补偿注册表 / 恢复策略 | OpsAgent |
 | `teams/` | Analyst / Executor / Auditor 多角色协作 | s15, s16 |
 | `skills/` | 按需加载的运维手册（SKILL.md）| s05 |
-| `docs/` | DESIGN.md / DOC-1~4 / IMPLEMENTATION_PLAN.md | — |
+| `docs/` | 全局设计（根目录）/ 模块设计（designs/）/ 调研（research/）/ 归档（archive/） | — |
 
 ## 关键约束（从代码看不出来的）
 - `deepseek-reasoner`（R1 思维链）**不支持 function calling**，工具调用必须用 `deepseek-chat`
@@ -36,6 +31,40 @@
 
 ## 参考资料
 遇到设计问题先查 `docs/`（本项目设计文档），再查 learn-claude-code（路径：`../learn-claude-code/docs/zh/`）。
+
+文档索引：[docs/README.md](docs/README.md)
+
+### 本项目模块设计
+
+| 文件 | 何时查 |
+|------|--------|
+| `docs/designs/DOC-4-main-loop.md` | 主循环完整生命周期 + 时序图 |
+| `docs/designs/DOC-1-security-layer.md` | 安全护栏（IntentClassifier/PermissionManager/HookManager） |
+| `docs/designs/DOC-5-perception-layer.md` | 感知层（Collector/Filter/Aggregator） |
+| `docs/designs/DOC-6-privilege-broker.md` | 最小权限执行（PrivilegeBroker） |
+| `docs/designs/DOC-7-intent-policy-engine.md` | 意图审查 + 分层权限策略 |
+| `docs/designs/DOC-10-audit-log-design.md` | 审计日志字段定义 / 存储格式 |
+| `docs/designs/DOC-12-context-compression.md` | 上下文压缩 L1a/L1b/L2 设计 |
+| `docs/designs/DOC-14-multi-agent-architecture.md` | 多 Agent 扩展时机 / 架构选择 |
+| `docs/designs/04_Task_Engine设计.md` | Coordinator+黑板+FSM+Guard 原始设计 |
+| `docs/IMPLEMENTATION_PLAN.md` | 8周计划 + 审查状态对照（绿/黄/红） |
+| `docs/DESIGN.md` | 架构设计总览 v2.1 |
+| `docs/HIGHLIGHTS.md` | 亮点创新方向（答辩参考） |
+
+### 调研参考
+
+| 文件 | 何时查 |
+|------|--------|
+| `docs/research/DOC-20-integration-roadmap.md` | **总纲**：开发路线图 + 能力模型 + ADR + 风险矩阵 |
+| `docs/research/DOC-17-agent-frameworks-ecosystem.md` | 选框架/组件时：18 框架对比 + Build vs Buy 决策 |
+| `docs/research/DOC-18-agent-patterns-integration.md` | 集成方案：ReAct vs Plan-Execute + 记忆/压缩/多 Agent |
+| `docs/research/DOC-19-opsagent-deep-audit.md` | 了解当前问题：模块审计 + 安全管道验证 + 问题优先级 |
+| `docs/research/DOC-15-research-report-harness-design.md` | Harness 设施设计调研（论文+项目） |
+| `docs/research/DOC-16-enterprise-aiops-platforms-ui-research.md` | 竞品平台 UI 设计调研 |
+| `docs/research/ops-agent-vs-keep-analysis.md` | OpsAgent vs Keep 对比分析 |
+| `docs/research/opsagent-competition-requirements.md` | 竞赛赛题需求 |
+
+### learn-claude-code 参考
 
 | 文件 | 何时查 |
 |------|--------|
