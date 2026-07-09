@@ -17,9 +17,13 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-Phase = Literal["receive", "perceive", "reason", "validate", "snapshot", "execute"]
-Source = Literal["core", "perception", "classifier", "permission", "broker"]
-Outcome = Literal["success", "denied", "error"]
+Phase = Literal[
+    "receive", "perceive", "reason",
+    "validate", "snapshot", "execute",
+    "complete", "confirm",
+]
+Source = Literal["core", "perception", "classifier", "permission", "broker", "compressor", "hook"]
+Outcome = Literal["success", "denied", "error", "advisory"]
 
 
 @dataclass

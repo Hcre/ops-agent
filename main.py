@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import uuid
+from pathlib import Path
 
 
 def _check_env() -> None:
@@ -66,6 +68,21 @@ def _init_privilege_broker(config: object) -> None:
         print(f"[警告] PrivilegeBroker 初始化失败，回退到直接执行（仅限开发环境）:\n{e}")
 
 
+def _init_audit_logger(config: object, session_id: str) -> None:
+    """初始化 AuditLogger 并注册到全局单例。
+
+    审计失败不阻断启动（仅记录 warning），确保主流程可用。
+    """
+    from managers.audit_logger import AuditLogger, set_audit_logger
+    audit_dir = getattr(config, "audit_dir", None) or ".audit"
+    try:
+        auditor = AuditLogger(audit_dir=Path(audit_dir), session_id=session_id)
+        set_audit_logger(auditor)
+        print(f"[审计] AuditLogger 初始化成功，日志路径: {audit_dir}/{session_id}.jsonl")
+    except Exception as e:
+        print(f"[警告] AuditLogger 初始化失败，审计功能不可用:\n{e}")
+
+
 async def main() -> None:
     _check_env()
     _check_privilege_users()
@@ -78,12 +95,23 @@ async def main() -> None:
     config = AgentConfig()
     _init_privilege_broker(config)
 
+    # 初始化 AuditLogger（必须在 AgentLoop 之前，因为 AgentLoop 启动时会调用 _phase0_init）
+    session_id = str(uuid.uuid4())
+    _init_audit_logger(config, session_id)
+    # 重新生成 session_id 与 AgentLoop 保持一致
+    from managers.audit_logger import get_audit_logger
+    auditor = None
+    try:
+        auditor = get_audit_logger()
+    except RuntimeError:
+        pass
+
     # 初始化 MCP Client，连接外部 Server 并注册工具
     registry = ToolRegistry()
     mcp_client = MCPClientManager(registry)
     await mcp_client.start()
 
-    loop = AgentLoop(config, registry=registry)
+    loop = AgentLoop(config, registry=registry, auditor=auditor, session_id=session_id)
     try:
         await loop.run()
     finally:

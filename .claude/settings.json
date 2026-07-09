@@ -1,0 +1,22 @@
+{
+  "_comment": "项目级配置：在 ops-agent 项目中禁用 Claude Code superpowers 技能，统一使用 sdd-riper 作为唯一开发协议标准。",
+  "permissions": {
+    "deny": [
+      "Skill(superpowers:brainstorming)",
+      "Skill(superpowers:writing-plans)",
+      "Skill(superpowers:test-driven-development)",
+      "Skill(superpowers:verification-before-completion)",
+      "Skill(superpowers:code-review)",
+      "Skill(superpowers:subagent-driven-development)",
+      "Skill(superpowers:systematic-debugging)",
+      "Skill(superpowers:using-git-worktrees)",
+      "Skill(superpowers:dispatching-parallel-agents)",
+      "Skill(superpowers:executing-plans)",
+      "Skill(superpowers:using-superpowers)",
+      "Skill(superpowers:finishing-a-development-branch)",
+      "Skill(superpowers:receiving-code-review)",
+      "Skill(superpowers:requesting-code-review)",
+      "Skill(superpowers:skill-creator)"
+    ]
+  }
+}

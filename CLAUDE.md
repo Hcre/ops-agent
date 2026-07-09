@@ -1,6 +1,8 @@
 # OpsAgent
 
-
+> 本文件是 ops-agent **产品入口**文档：介绍 ops-agent 是什么、怎么运行、怎么配置。
+>
+> 项目的**开发协议**（RIPER 工作流、spec 流程、skill 路由、Reverse Sync）见 [`AGENTS.md`](./AGENTS.md)。开发本项目时遵循 AGENTS.md，使用本产品时遵循本文件。
 
 ##第一性原则
 不要谄媚。不要夸我想法好，不要说[这是一个很好的问题]、不要开头加[当然可以]。给我真实判断--方案有问题第一时间指出
@@ -20,7 +22,7 @@
 | `managers/` | SQLite 持久化 / TaskRecord（工作图）/ 审计日志 / 上下文压缩 | s03, s12, s13, s06 |
 | `rollback/` | 快照 / 补偿注册表 / 恢复策略 | OpsAgent |
 | `teams/` | Analyst / Executor / Auditor 多角色协作 | s15, s16 |
-| `skills/` | 按需加载的运维手册（SKILL.md）| s05 |
+| `skills/` | 按需加载的运维手册（SKILL.md）— 含 3 个 ops 运行时 skill + 4 个开发时 skill（sdd-riper 框架）| s05 |
 | `docs/` | 全局设计（根目录）/ 模块设计（designs/）/ 调研（research/）/ 归档（archive/） | — |
 
 ## 关键约束（从代码看不出来的）

@@ -15,11 +15,26 @@ core/system_prompt.py — SystemPromptBuilder
 """
 from __future__ import annotations
 
+import logging
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from config import AgentConfig
     from core.agent_loop import LoopState
+
+logger = logging.getLogger(__name__)
+
+# runtime skill 排除规则：
+#   1. 以 sdd- 开头的 skill 是 Coding Agent 用的开发协议，不注入到运行时
+#   2. 显式 denylist 覆盖 sdd-riper 框架内不带 sdd- 前缀的 dev skill
+#      （保持与上游同步，避免因命名约定冲突污染 runtime）
+_RUNTIME_SKILL_EXCLUDE_PREFIX = "sdd-"
+_RUNTIME_SKILL_EXCLUDE_EXPLICIT = frozenset({
+    "codemap",          # sdd-riper 框架：项目代码地形索引
+    "new-chat-ready",   # sdd-riper 框架：跨会话恢复
+})
 
 
 # ---------------------------------------------------------------------------
@@ -114,10 +129,10 @@ class SystemPromptBuilder:
                         tools = "、".join(f"`{t}`" for t in alert["suggested_tools"])
                         lines.append(f"  建议调用：{tools}")
 
-        # Week 5+: 注入任务状态摘要
-        # task_summary = self._task_mgr.summary()
-        # if task_summary:
-        #     lines.append(f"\n### 任务状态\n{task_summary}")
+        task_summary = getattr(state, "task_summary", None)
+        if task_summary:
+            lines.append("\n### 任务状态")
+            lines.append(task_summary)
 
         return "\n".join(lines)
 
@@ -129,13 +144,99 @@ class SystemPromptBuilder:
         """稳定层：首次构建后缓存。包含 core + tools + skills + memory。"""
         if self._stable_cache is None:
             parts = [CORE_PROMPT, TOOL_USAGE_PROMPT]
-            # Week 3+: 注入已加载的 skill 标题列表
-            # skill_index = self._build_skill_index()
-            # if skill_index:
-            #     parts.append(skill_index)
+            # s05：注入 runtime skill 标题列表（只列标题，全文通过 load_skill 工具按需加载）
+            skill_index = self._build_skill_index()
+            if skill_index:
+                parts.append(skill_index)
             # Week 7+: 注入跨 Session 记忆摘要
             # memory_summary = self._memory_mgr.summary()
             # if memory_summary:
             #     parts.append(memory_summary)
             self._stable_cache = "\n\n".join(p.strip() for p in parts)
         return self._stable_cache
+
+    def _build_skill_index(self) -> str | None:
+        """扫描 skills_dir，列出 runtime skill 的标题 + 第一段描述。
+
+        规则：
+          - 仅包含不含 SKILL.md 的目录会被跳过
+          - 目录名以 sdd- 开头的视为开发协议 skill（Coding Agent 使用），不注入到运行时
+          - 解析失败时降级为"目录名（无描述）"
+        """
+        skills_dir = Path(self._config.skills_dir)
+        if not skills_dir.exists() or not skills_dir.is_dir():
+            return None
+
+        entries: list[str] = []
+        for child in sorted(skills_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            if child.name.startswith(_RUNTIME_SKILL_EXCLUDE_PREFIX):
+                continue
+            if child.name in _RUNTIME_SKILL_EXCLUDE_EXPLICIT:
+                continue
+            skill_md = child / "SKILL.md"
+            if not skill_md.exists():
+                continue
+
+            title, summary = _parse_skill_md(skill_md)
+            entries.append(f"- `{child.name}` — {title}：{summary}")
+
+        if not entries:
+            return None
+
+        header = (
+            "## 可用 Skill 手册\n"
+            "以下 skill 是按需加载的运维手册。如需查看完整内容，请调用工具：\n"
+            "    load_skill(name=\"<skill 目录名>\")\n"
+            "每本手册的全文通过工具返回（限制 8000 字符）。"
+        )
+        return header + "\n\n" + "\n".join(entries)
+
+
+def _parse_skill_md(path: Path) -> tuple[str, str]:
+    """从 SKILL.md 提取标题和第一段描述。
+
+    解析策略：
+      1. 跳过 YAML frontmatter（如果存在）
+      2. 第一个 H1 标题作为 title
+      3. 第一个非空段落（去除 markdown 标记）作为 summary
+      4. 失败时降级为 (目录名, "无描述")
+
+    Returns:
+        (title, summary)
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        logger.warning("skill_index | 读取 %s 失败: %s", path, e)
+        return (path.parent.name, "读取失败")
+
+    # 跳过 YAML frontmatter
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) >= 3:
+            text = parts[2].lstrip()
+
+    # 第一个 H1
+    title_match = re.search(r"^#\s+(.+)$", text, flags=re.MULTILINE)
+    title = title_match.group(1).strip() if title_match else path.parent.name
+
+    # 第一个非空、非标题、非代码块的段落
+    summary = "无描述"
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            continue
+        if line.startswith("```"):
+            continue
+        if line.startswith("|"):
+            continue  # 表格行
+        # 去掉行内 markdown 标记（粗体、代码、链接）
+        cleaned = re.sub(r"\*\*?|`{1,3}|\[|\]\([^)]*\)", "", line)
+        summary = cleaned[:120]
+        break
+
+    return (title, summary)

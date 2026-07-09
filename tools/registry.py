@@ -14,6 +14,7 @@ from .perception_tools import (
     get_network_detail,
     get_system_snapshot,
 )
+from .skill_tools import load_skill
 
 ToolCategory = Literal["read", "file", "service", "unknown"]
 ToolSource = Literal["builtin", "mcp"]
@@ -35,6 +36,7 @@ class ToolRegistry:
         self._tools: Dict[str, ToolEntry] = {}
         self._register_builtin_tools()
         self._register_perception_tools()
+        self._register_skill_tools()
 
     def register(
         self,
@@ -198,6 +200,20 @@ class ToolRegistry:
                 "mode": MODE,
             },
             "required": [],
+        }, category="read")
+
+    def _register_skill_tools(self) -> None:
+        """注册 skill 加载工具（s05：运维手册按需加载）。"""
+        self.register("load_skill", load_skill, {
+            "description": (
+                "按需加载 skill 目录下的 SKILL.md 全文。"
+                "name 为 skill 目录名（如 'disk-cleanup'）。"
+                "返回内容限制 8000 字符。"
+            ),
+            "parameters": {
+                "name": {"type": "string", "description": "skill 目录名"},
+            },
+            "required": ["name"],
         }, category="read")
 
     # ── Schema 构建 ───────────────────────────────────────────────────────────

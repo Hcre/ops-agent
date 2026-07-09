@@ -7,14 +7,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from openai import AsyncOpenAI
 
 from config import AgentConfig, MODEL_PROFILES
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from core.hook_manager import HookManager
@@ -22,6 +27,7 @@ if TYPE_CHECKING:
     from security.intent_classifier import IntentClassifier, IntentResult, CommandRiskResult
     from security.permission_manager import PermissionManager
     from security.prompt_injection import PromptInjectionDetector
+    from managers.audit_logger import AuditLogger
     from managers.task_manager import TaskManager
     from perception.aggregator import PerceptionAggregator
     from core.error_recovery import ErrorRecovery
@@ -147,9 +153,16 @@ class AgentLoop:
     - 工具执行框架（Week 2+ 填充真实工具）
     """
 
-    def __init__(self, config: AgentConfig, registry=None) -> None:
+    def __init__(
+        self,
+        config: AgentConfig,
+        registry=None,
+        auditor: "AuditLogger | None" = None,
+        session_id: str | None = None,
+    ) -> None:
         self.config = config
         profile = config.get_model_profile()
+        self._session_id = session_id or str(uuid.uuid4())
 
         self._client = AsyncOpenAI(
             api_key=config.get_api_key(),
@@ -176,6 +189,7 @@ class AgentLoop:
         self._hook_mgr = HookManager(config)
         self._prompt_builder = SystemPromptBuilder(config)
         self._ui = ui
+        self._auditor = auditor  # 来自 main.py 注入，可能为 None
 
         # Week 2 组件
         self._task_mgr = TaskManager(config)
@@ -187,6 +201,35 @@ class AgentLoop:
             registry = ToolRegistry()
         self._tool_handlers = registry.handlers
         self._tool_schemas = registry.get_schemas()
+
+    # ------------------------------------------------------------------
+    # 审计辅助方法
+    # ------------------------------------------------------------------
+
+    def _audit(
+        self,
+        phase: str,
+        outcome: str,
+        source: str,
+        initiator: str,
+        detail: dict,
+        turn_id: int = 0,
+    ) -> None:
+        """安全地写入一条审计记录。auditor 为 None 时静默跳过。"""
+        if self._auditor is None:
+            return
+        try:
+            self._auditor.log(
+                phase=phase,
+                outcome=outcome,
+                turn_id=turn_id,
+                source=source,
+                initiator=initiator,
+                detail=detail,
+            )
+        except Exception as e:
+            # 审计失败不阻断主流程
+            logger.warning("audit log failed: phase=%s error=%s", phase, e)
 
     # ------------------------------------------------------------------
     # 公开入口
@@ -201,11 +244,8 @@ class AgentLoop:
             session_id=str(uuid.uuid4()),
         )
 
-        # REPL 命令注册表：新增命令只需在此注册，不改主循环
-        repl_commands: dict = {
-            "/mode":   self._cmd_mode,
-            "/status": self._cmd_status,
-        }
+        # OpsAgent Shell slash commands. Natural language remains the default path.
+        repl_commands = self._build_repl_commands()
 
         self._ui.print_banner(self._model_id, state.permission_mode, state.session_id)
 
@@ -223,14 +263,18 @@ class AgentLoop:
             user_input = raw.strip()
             if not user_input:
                 continue
-            if user_input == "exit":
+            if user_input in ("exit", "quit", "/exit", "/quit"):
                 break
 
-            # 斜杠命令分发
+            # Slash command dispatch. Unknown slash commands are control-plane errors,
+            # not natural-language requests.
             cmd_key = user_input.split()[0]
             if cmd_key in repl_commands:
                 args = user_input[len(cmd_key):].strip()
                 await repl_commands[cmd_key](args, state)
+                continue
+            if user_input.startswith("/"):
+                self._ui.print_error(f"Unknown command: {cmd_key}. Try /help")
                 continue
 
             try:
@@ -240,8 +284,6 @@ class AgentLoop:
                 self._ui.print_error(str(e))
 
     # ------------------------------------------------------------------
-    # 单条消息处理
-    # ------------------------------------------------------------------
 
     async def _handle_message(self, user_input: str, state: LoopState) -> str:
         """处理单条用户输入，返回最终回答。"""
@@ -249,45 +291,67 @@ class AgentLoop:
         state.turn_count = 0
         # --- 官方建议：每个新问题开始前，清理历史消息中的推理内容 ---
         self._clear_reasoning_history(state.messages)
+        current_task = self._start_user_task(user_input, state)
 
-        # 上下文压缩：L1b + 周期重算 token + L2 阈值检查
-        self._compressor.micro_compact(state.messages)
-        self._compressor.recount_if_due(state.messages)
-        if self._compressor.token_count > self._compressor.COMPACT_TOKEN_THRESHOLD:
-            async def _summarize(prompt: str) -> str:
-                profile = self.config.get_security_reviewer_profile()
-                client = AsyncOpenAI(
-                    api_key=os.environ[profile["api_key_env"]],
-                    base_url=profile["base_url"],
-                    timeout=30.0,
+        # ??: receive
+        self._audit(
+            phase="receive",
+            outcome="success",
+            source="core",
+            initiator="user",
+            detail={"input_preview": user_input[:200]},
+            turn_id=0,
+        )
+
+        try:
+            # 上下文压缩：L1b + 周期重算 token + L2 阈值检查
+            self._compressor.micro_compact(state.messages)
+            self._compressor.recount_if_due(state.messages)
+            if self._compressor.token_count > self._compressor.COMPACT_TOKEN_THRESHOLD:
+                async def _summarize(prompt: str) -> str:
+                    profile = self.config.get_security_reviewer_profile()
+                    client = AsyncOpenAI(
+                        api_key=os.environ[profile["api_key_env"]],
+                        base_url=profile["base_url"],
+                        timeout=30.0,
+                    )
+                    resp = await client.chat.completions.create(
+                        model=profile["model_id"],
+                        messages=[{"role": "user", "content": prompt}],
+                        temperature=0.0,
+                        max_tokens=500,
+                    )
+                    return resp.choices[0].message.content or ""
+
+                state.messages = await self._compressor.compact_history(
+                    state.messages, _summarize
                 )
-                resp = await client.chat.completions.create(
-                    model=profile["model_id"],
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.0, max_tokens=500,
-                )
-                return resp.choices[0].message.content or ""
-            state.messages = await self._compressor.compact_history(
-                state.messages, _summarize)
 
-        # Phase 1: 输入防御
-        intent_result = await self._phase1_defend(user_input, state)
-        if not intent_result:
-            return "输入被安全检查拦截。"
+            # Phase 1: 输入防御
+            intent_result = await self._phase1_defend(user_input, state)
+            if not intent_result:
+                self._transition_task(current_task, state, "blocked")
+                return "输入被安全检查拦截。"
 
-        # Phase 2: 环境感知（Week 3 填充真实感知）
-        perception = await self._phase2_perceive(state)
+            self._transition_task(current_task, state, "running")
 
-        # 将用户消息加入历史
-        state.messages.append({"role": "user", "content": user_input})
+            # Phase 2: 环境感知（Week 3 填充真实感知）
+            perception = await self._phase2_perceive(state)
 
-        # Phase 3: LLM 推理循环
-        answer = await self._phase3_reason(state, perception)
+            # 将用户消息加入历史
+            state.messages.append({"role": "user", "content": user_input})
 
-        # Phase 5: 结果归档（Week 4+ 填充）
-        await self._phase5_archive(state, answer)
+            # Phase 3: LLM 推理循环
+            answer = await self._phase3_reason(state, perception)
 
-        return answer
+            # Phase 5: 结果归档（Week 4+ 填充）
+            await self._phase5_archive(state, answer)
+            self._transition_task(current_task, state, "success")
+
+            return answer
+        except Exception:
+            self._transition_task(current_task, state, "failed")
+            raise
 
     # ------------------------------------------------------------------
     # Phase 1: 输入防御
@@ -326,9 +390,29 @@ class AgentLoop:
                     self._ui.print_info(
                         f"👁 [Perception/{alert.level}] {alert.message}"
                     )
+            # 审计: perceive
+            self._audit(
+                phase="perceive",
+                outcome="success",
+                source="perception",
+                initiator="core",
+                detail={
+                    "alerts_count": len(result.alerts) if result.alerts else 0,
+                    "usage_ratio": round(usage_ratio, 3),
+                },
+                turn_id=state.turn_count,
+            )
             return section
         except Exception as e:
             self._ui.print_error(f"感知失败: {e}")
+            self._audit(
+                phase="perceive",
+                outcome="error",
+                source="perception",
+                initiator="core",
+                detail={"error": str(e)},
+                turn_id=state.turn_count,
+            )
             return ""
 
     # ------------------------------------------------------------------
@@ -338,6 +422,7 @@ class AgentLoop:
     async def _phase3_reason(self, state: LoopState, perception: str) -> str:
         """调用 LLM，处理 tool_use 循环，返回最终文本回答。流式输出思维链。"""
         ctx = self._build_tool_use_context(state)
+        state.task_summary = self._build_task_status_section()
         system_prompt = self._prompt_builder.build(state, perception)
 
         # tool_call 适配器（定义在循环外，避免重复创建类）
@@ -418,6 +503,22 @@ class AgentLoop:
                 assistant_msg["tool_calls"] = tool_calls_raw
             state.messages.append(assistant_msg)
 
+            # 审计: reason（每轮 LLM 调用一条）
+            self._audit(
+                phase="reason",
+                outcome="success",
+                source="core",
+                initiator="llm",
+                detail={
+                    "turn": state.turn_count,
+                    "finish_reason": finish_reason,
+                    "has_tool_calls": bool(tool_calls_raw),
+                    "content_chars": len(full_content),
+                    "reasoning_chars": len(full_reasoning),
+                },
+                turn_id=state.turn_count,
+            )
+
             if finish_reason in ("stop", "end_turn"):
                 return full_content
 
@@ -454,7 +555,7 @@ class AgentLoop:
     ) -> None:
         """处理所有 tool_call，结果直接追加到 ctx.messages。"""
         for tc in tool_calls:
-            result = await self._handle_single_tool(tc, ctx)
+            result = await self._handle_single_tool(tc, ctx, state)
             ctx.messages.append(result.to_llm_message())
 
             # 统计连续拒绝次数，用于熔断
@@ -472,7 +573,9 @@ class AgentLoop:
                 ctx.messages.append({"role": "user", "content": f"[Hook]: {note}"})
             ctx.notifications.clear()
 
-    async def _handle_single_tool(self, tool_call, ctx: ToolUseContext) -> ToolResult:
+    async def _handle_single_tool(
+        self, tool_call, ctx: ToolUseContext, state: LoopState | None = None
+    ) -> ToolResult:
         """单个 tool_call 的完整安全管道，返回 ToolResult。
 
         完整管道（Week 2 实现）：
@@ -513,6 +616,53 @@ class AgentLoop:
         decision = ctx.permission_mgr.check(tool_name, tool_args, risk_result=risk_result)
         self._ui.print_permission_decision(tool_name, tool_args, decision)
 
+        # 审计: validate（每次权限决策都记录）
+        self._audit(
+            phase="validate",
+            outcome="success" if decision.behavior != "deny" else "denied",
+            source="permission",
+            initiator="permission_mgr",
+            detail={
+                "tool_name": tool_name,
+                "behavior": decision.behavior,
+                "risk_level": decision.risk_level,
+                "reason": decision.reason,
+                "risk_classifier": risk_result.classifier if risk_result else None,
+            },
+            turn_id=getattr(state, "turn_count", 0) if state else 0,
+        )
+
+        # 审计: snapshot（仅 exec_bash，决策后立即记录意图快照）
+        if tool_name == "exec_bash":
+            self._audit(
+                phase="snapshot",
+                outcome="success",
+                source="core",
+                initiator="agent_loop",
+                detail={
+                    "cmd_preview": tool_args.get("cmd", "")[:200],
+                    "risk_level": risk_result.risk_level if risk_result else "UNKNOWN",
+                    "blast_radius": risk_result.blast_radius if risk_result else "",
+                },
+                turn_id=getattr(state, "turn_count", 0) if state else 0,
+            )
+
+        # Advisory Hook（advisory 模式：仅记录 exit 2 的 notifications，不阻断主流程）
+        try:
+            hook_result = await ctx.hook_mgr.run_hooks(
+                "PreToolUse",
+                {
+                    "tool_name": tool_name,
+                    "tool_input": tool_args,
+                    "session_id": self._session_id,
+                },
+            )
+            # 只尊重 advisory 通知（exit 2 已经把消息塞进 result.messages）
+            # 不让 hook 阻断（exit 1 在 advisory 模式下被忽略）
+        except Exception as e:
+            # Hook 异常不阻断主流程
+            logger.warning("PreToolUse hook failed: %s", e)
+
         if decision.behavior == "deny":
             return ToolResult(
                 tool_call_id=tool_call.id,
@@ -525,6 +675,19 @@ class AgentLoop:
         if decision.behavior == "ask":
             # 暂停推理，等待用户终端确认（DOC-7 遗留问题 #6）
             confirmed = await self._ui.confirm_tool_execution(tool_name, tool_args, decision)
+            # 审计: confirm
+            self._audit(
+                phase="confirm",
+                outcome="success" if confirmed else "denied",
+                source="core",
+                initiator="user",
+                detail={
+                    "tool_name": tool_name,
+                    "risk_level": decision.risk_level,
+                    "user_response": "y" if confirmed else "n",
+                },
+                turn_id=getattr(state, "turn_count", 0) if state else 0,
+            )
             if not confirmed:
                 return ToolResult(
                     tool_call_id=tool_call.id,
@@ -556,6 +719,19 @@ class AgentLoop:
             if isinstance(result, ToolResult):
                 tracker.set_result(result)
                 if not result.success:
+                    # 审计: execute (失败)
+                    self._audit(
+                        phase="execute",
+                        outcome="error",
+                        source="core",
+                        initiator="handler",
+                        detail={
+                            "tool_name": tool_name,
+                            "error": result.error,
+                            "elapsed_ms": round(elapsed_ms, 2),
+                        },
+                        turn_id=getattr(state, "turn_count", 0) if state else 0,
+                    )
                     return ToolResult(
                         tool_call_id=tool_call.id,
                         tool_name=tool_name,
@@ -573,6 +749,17 @@ class AgentLoop:
             inj = self._injection.check_tool_output(raw_output)
             if inj.verdict == "INJECTED":
                 self._ui.print_injection_result(inj)
+                self._audit(
+                    phase="execute",
+                    outcome="denied",
+                    source="core",
+                    initiator="prompt_injection",
+                    detail={
+                        "tool_name": tool_name,
+                        "reason": inj.reason,
+                    },
+                    turn_id=getattr(state, "turn_count", 0) if state else 0,
+                )
                 return ToolResult(
                     tool_call_id=tool_call.id,
                     tool_name=tool_name,
@@ -588,6 +775,47 @@ class AgentLoop:
                 tool_name=tool_name,
                 cmd=tool_args.get("cmd", ""),
             )
+            # 审计: execute (成功)
+            self._audit(
+                phase="execute",
+                outcome="success",
+                source="core",
+                initiator="handler",
+                detail={
+                    "tool_name": tool_name,
+                    "elapsed_ms": round(elapsed_ms, 2),
+                    "output_chars": len(compressed_output),
+                },
+                turn_id=getattr(state, "turn_count", 0) if state else 0,
+            )
+
+            # Advisory Hook: PostToolUse
+            try:
+                await ctx.hook_mgr.run_hooks(
+                    "PostToolUse",
+                    {
+                        "tool_name": tool_name,
+                        "tool_input": tool_args,
+                        "tool_output_preview": compressed_output[:500],
+                        "session_id": self._session_id,
+                        "elapsed_ms": round(elapsed_ms, 2),
+                    },
+                )
+            except Exception as e:
+                logger.warning("PostToolUse hook failed: %s", e)
+
+            # 审计: complete（工具结果已注入 messages）
+            self._audit(
+                phase="complete",
+                outcome="success",
+                source="core",
+                initiator="agent_loop",
+                detail={
+                    "tool_name": tool_name,
+                    "output_chars": len(compressed_output),
+                },
+                turn_id=getattr(state, "turn_count", 0) if state else 0,
+            )
             return ToolResult(
                 tool_call_id=tool_call.id,
                 tool_name=tool_name,
@@ -596,6 +824,17 @@ class AgentLoop:
                 elapsed_ms=elapsed_ms,
             )
         except Exception as e:
+            self._audit(
+                phase="execute",
+                outcome="error",
+                source="core",
+                initiator="handler",
+                detail={
+                    "tool_name": tool_name,
+                    "exception": str(e),
+                },
+                turn_id=getattr(state, "turn_count", 0) if state else 0,
+            )
             return ToolResult(
                 tool_call_id=tool_call.id,
                 tool_name=tool_name,
@@ -610,8 +849,20 @@ class AgentLoop:
     # ------------------------------------------------------------------
 
     async def _phase5_archive(self, state: LoopState, answer: str) -> None:
-        """完成归档（Week 4+ 填充真实实现）。"""
-        pass
+        """完成归档：写 final answer 到审计日志，记录会话结束的 summary。"""
+        self._audit(
+            phase="complete",
+            outcome="success",
+            source="core",
+            initiator="agent_loop",
+            detail={
+                "answer_chars": len(answer),
+                "answer_preview": answer[:200],
+                "total_turns": state.turn_count,
+                "session_id": self._session_id,
+            },
+            turn_id=state.turn_count,
+        )
 
     # ------------------------------------------------------------------
     # 辅助方法
@@ -631,7 +882,64 @@ class AgentLoop:
             error_recovery=self._error_recovery,
             perception_agg=self._perception_agg,
             broker=_broker,
+            auditor=self._auditor,
         )
+
+    def _start_user_task(self, user_input: str, state: LoopState):
+        """为每个用户请求创建一条 TaskRecord，并注入状态摘要。"""
+        if self._task_mgr is None:
+            return None
+        title = " ".join(user_input.strip().split()) or "user request"
+        title = title[:120]
+        try:
+            task = self._task_mgr.create_task(title)
+            state.active_task_id = task.id
+            state.task_summary = self._build_task_status_section()
+            return task
+        except Exception as e:
+            logger.warning("task create failed: %s", e)
+            return None
+
+    def _transition_task(self, task, state: LoopState, status: str, **kwargs) -> None:
+        """推进 TaskRecord 状态，失败时记录日志但不阻断主流程。"""
+        if task is None or self._task_mgr is None:
+            return
+        try:
+            current = self._task_mgr.get_task(task.id)
+            if current is None:
+                return
+            if current.status == status:
+                return
+            if current.status in ("success", "failed", "cancelled"):
+                return
+            updated = self._task_mgr.transition(task.id, status, **kwargs)
+            state.active_task_id = updated.id
+            state.task_summary = self._build_task_status_section()
+        except Exception as e:
+            logger.warning(
+                "task transition failed: task_id=%s status=%s error=%s",
+                getattr(task, "id", None),
+                status,
+                e,
+            )
+
+    def _build_task_status_section(self, limit: int = 5) -> str:
+        """构建最近任务摘要，注入 system-reminder。"""
+        if self._task_mgr is None:
+            return ""
+        try:
+            tasks = self._task_mgr.list_tasks()[:limit]
+        except Exception as e:
+            logger.warning("task summary failed: %s", e)
+            return ""
+        if not tasks:
+            return ""
+        lines = []
+        for task in tasks:
+            title = " ".join(task.title.split())[:80]
+            risk = f", risk={task.risk_level}" if task.risk_level else ""
+            lines.append(f"- {task.id}: {task.status}{risk} ? {title}")
+        return "\n".join(lines)
 
     async def _llm_call(self, system_prompt: str, messages: list[dict]):
         """调用 LLM（非流式，保留供兼容）。"""
@@ -678,6 +986,153 @@ class AgentLoop:
     # ------------------------------------------------------------------
     # REPL 命令处理器（注册到 repl_commands 字典）
     # ------------------------------------------------------------------
+
+    def _build_repl_commands(self) -> dict[str, object]:
+        """Build the OpsAgent Shell slash command registry."""
+        return {
+            "/help": self._cmd_help,
+            "/mode": self._cmd_mode,
+            "/status": self._cmd_status,
+            "/tasks": self._cmd_tasks,
+            "/skills": self._cmd_skills,
+            "/load-skill": self._cmd_load_skill,
+            "/skill": self._cmd_load_skill,
+            "/audit": self._cmd_audit,
+            "/config": self._cmd_config,
+            "/web": self._cmd_web,
+            "/mcp": self._cmd_mcp,
+            "/exit": self._cmd_exit_hint,
+            "/quit": self._cmd_exit_hint,
+        }
+
+    async def _cmd_help(self, args: str, state: LoopState) -> None:
+        lines = [
+            "OpsAgent Shell commands:",
+            "",
+            "  /help                         Show this help",
+            "  /mode <default|plan|auto>     Switch permission mode",
+            "  /status                       Show loop/session status",
+            "  /tasks                        List recent persisted tasks",
+            "  /skills                       List runtime ops skills",
+            "  /load-skill <name>            Print one SKILL.md manual",
+            "  /audit [session|latest]       Show audit log files or tail one",
+            "  /config                       Show active runtime config",
+            "  /web status                   Web Console status (Phase 2+)",
+            "  /mcp status                   MCP status/help",
+            "  /exit                         Exit shell",
+            "",
+            "Natural language input is sent to the agent by default.",
+        ]
+        self._ui.console.print("\n".join(lines))
+
+    async def _cmd_tasks(self, args: str, state: LoopState) -> None:
+        tasks = self._task_mgr.list_tasks()[:20] if self._task_mgr else []
+        if not tasks:
+            self._ui.print_info("No tasks recorded yet.")
+            return
+        table = self._ui.Table(title="Recent Tasks")
+        table.add_column("id", style="cyan")
+        table.add_column("status")
+        table.add_column("risk")
+        table.add_column("title")
+        for task in tasks:
+            table.add_row(task.id, task.status, task.risk_level or "-", task.title[:100])
+        self._ui.console.print(table)
+
+    async def _cmd_skills(self, args: str, state: LoopState) -> None:
+        skills_dir = Path(self.config.skills_dir)
+        deny = {"codemap", "new-chat-ready"}
+        skills = []
+        if skills_dir.exists():
+            for child in sorted(skills_dir.iterdir()):
+                if not child.is_dir():
+                    continue
+                if child.name.startswith("sdd-") or child.name in deny:
+                    continue
+                if (child / "SKILL.md").exists():
+                    skills.append(child.name)
+        if not skills:
+            self._ui.print_info("No runtime skills found.")
+            return
+        self._ui.console.print("Runtime skills:")
+        for name in skills:
+            self._ui.console.print(f"  - {name}")
+        self._ui.console.print("Use /load-skill <name> to print one manual.")
+
+    async def _cmd_load_skill(self, args: str, state: LoopState) -> None:
+        name = args.strip()
+        if not name:
+            self._ui.print_error("Usage: /load-skill <name>")
+            return
+        from tools.skill_tools import load_skill
+        result = await load_skill(name)
+        if result.success:
+            self._ui.console.print(result.output)
+        else:
+            self._ui.print_error(result.error)
+
+    async def _cmd_audit(self, args: str, state: LoopState) -> None:
+        audit_dir = Path(self.config.audit_dir or ".audit")
+        if not audit_dir.exists():
+            self._ui.print_info("No audit directory found yet.")
+            return
+        files = sorted(audit_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not files:
+            self._ui.print_info("No audit logs found yet.")
+            return
+        target = args.strip()
+        if target in ("latest", "tail"):
+            path = files[0]
+        elif target:
+            path = audit_dir / (target if target.endswith(".jsonl") else f"{target}.jsonl")
+            if not path.exists():
+                self._ui.print_error(f"Audit log not found: {path}")
+                return
+        else:
+            table = self._ui.Table(title="Audit Logs")
+            table.add_column("session")
+            table.add_column("size")
+            table.add_column("file")
+            for file in files[:20]:
+                table.add_row(file.stem[:16] + "...", str(file.stat().st_size), str(file))
+            self._ui.console.print(table)
+            self._ui.console.print("Use /audit latest or /audit <session_id> to show the last records.")
+            return
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
+        self._ui.console.print(f"Audit tail: {path}")
+        for line in lines:
+            self._ui.console.print(line[:500])
+
+    async def _cmd_config(self, args: str, state: LoopState) -> None:
+        profile = self.config.get_model_profile()
+        table = self._ui.Table(title="Runtime Config")
+        table.add_column("key")
+        table.add_column("value")
+        table.add_row("model_profile", self.config.model_profile)
+        table.add_row("model_id", str(profile.get("model_id")))
+        table.add_row("permission_mode", state.permission_mode)
+        table.add_row("db_path", self.config.db_path)
+        table.add_row("audit_dir", self.config.audit_dir)
+        table.add_row("skills_dir", self.config.skills_dir)
+        table.add_row("hooks_config", self.config.hooks_config)
+        self._ui.console.print(table)
+
+    async def _cmd_web(self, args: str, state: LoopState) -> None:
+        sub = (args.strip() or "status").split()[0]
+        if sub == "status":
+            self._ui.print_info("Web Console is planned for Phase 2/3 and is not running yet.")
+            return
+        self._ui.print_error("/web start/stop will be implemented with the FastAPI phase. Try /web status.")
+
+    async def _cmd_mcp(self, args: str, state: LoopState) -> None:
+        sub = (args.strip() or "status").split()[0]
+        if sub == "status":
+            self._ui.print_info("MCP stdio mode is available outside the shell via: ops mcp (or python main.py --mcp).")
+            return
+        self._ui.print_error("Managed /mcp start/stop is not implemented inside the shell yet.")
+
+    async def _cmd_exit_hint(self, args: str, state: LoopState) -> None:
+        self._ui.print_info("Use exit or press Ctrl-D to leave the shell.")
 
     async def _cmd_mode(self, args: str, state: LoopState) -> None:
         mode = args.strip()

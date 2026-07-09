@@ -65,24 +65,45 @@ cp .env.example .env
 
 ### 运行
 
-```bash
-# 交互式 REPL（默认模式）
-python main.py
+推荐使用 Claude Code 风格的 OpsAgent Shell：
 
-# 仅读模式（零写入风险，运维排查用）
-# 进入后输入 /mode plan
+```bash
+# 源码运行
+python ops_agent_cli.py agent
+
+# 安装后运行
+ops agent
+```
+
+进入 Shell 后，直接输入自然语言即可交互；以 `/` 开头的是控制命令。
+
+兼容入口仍保留：
+
+```bash
+# 旧 REPL 入口
+python main.py
 
 # MCP Server 模式（供外部 MCP 客户端调用）
 python main.py --mcp
+# 或安装后
+ops mcp
 ```
 
-### REPL 命令
+### OpsAgent Shell 命令
 
 | 命令 | 作用 |
 |------|------|
+| `/help` | 查看 Shell 命令 |
 | `/mode <default\|plan\|auto>` | 切换运行模式 |
 | `/status` | 查看当前循环状态 |
-| `exit` | 退出 |
+| `/tasks` | 查看最近任务状态 |
+| `/skills` | 查看运行时运维 skill |
+| `/load-skill <name>` | 加载指定 skill 手册 |
+| `/audit [latest\|session_id]` | 查看审计日志列表或尾部记录 |
+| `/config` | 查看当前模型、路径和权限配置 |
+| `/web status` | 查看 Web Console 状态（FastAPI/React 阶段实现） |
+| `/mcp status` | 查看 MCP 入口提示 |
+| `/exit` / `exit` | 退出 |
 
 ## 项目结构
 

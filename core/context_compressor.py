@@ -64,6 +64,18 @@ class ContextCompressor:
     def token_count(self) -> int:
         return self._running_tokens
 
+    def on_message_added(self, msg: dict) -> None:
+        """新消息加入历史时累加 token 计数（L2 路径需要）。"""
+        delta = self._count(msg)
+        self._running_tokens += delta
+        logger.debug("L2 on_message_added: +%d tokens (total=%d)", delta, self._running_tokens)
+
+    def on_message_removed(self, msg: dict) -> None:
+        """消息从历史中移除时减去 token 计数（L2 路径需要）。"""
+        delta = self._count(msg)
+        self._running_tokens = max(0, self._running_tokens - delta)
+        logger.debug("L2 on_message_removed: -%d tokens (total=%d)", delta, self._running_tokens)
+
     def recount_if_due(self, messages: list[dict]) -> int:
         """每 N 次对话全量重算一次 token 数。"""
         self._recount_counter += 1

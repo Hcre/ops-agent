@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ops-agent"
+version = "0.1.0"
+description = "Linux enterprise ops AI agent with safe command execution"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.30.0",
+    "mcp>=1.0.0",
+    "pydantic>=2.7.0",
+    "pyyaml>=6.0.1",
+    "python-dotenv>=1.0.0",
+    "aiosqlite>=0.20.0",
+    "croniter>=2.0.5",
+    "rich>=13.0.0",
+    "prompt_toolkit>=3.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=5.0.0",
+    "bandit>=1.7.9",
+    "black>=24.0.0",
+    "isort>=5.13.0",
+    "ruff>=0.4.0",
+]
+
+[project.scripts]
+ops = "ops_agent_cli:main"
+ops-agent = "ops_agent_cli:main"
+
+[tool.setuptools]
+py-modules = ["config", "main", "ops_agent_cli"]
+packages = ["core", "tools", "security", "perception", "managers", "rollback", "teams"]
