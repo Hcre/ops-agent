@@ -8,7 +8,6 @@ tools/mcp_server.py — OpsAgent MCP Server
 """
 from __future__ import annotations
 
-import asyncio
 from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
@@ -37,7 +36,7 @@ async def exec_bash(
     result = await _exec_bash(cmd=cmd, timeout=timeout, cmd_type=cmd_type)
     if result.success:
         return result.output or "(无输出)"
-    return f"[错误] {result.error}"
+    return "[错误:EXECUTION_DISABLED_UNTIL_SANDBOX] command execution is disabled until SandboxGateway is available"
 
 
 # ---------------------------------------------------------------------------

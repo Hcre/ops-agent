@@ -7,15 +7,27 @@ tests/week2_integration_test.py — Week 2 集成测试
 3. PerceptionAggregator 系统感知
 4. ErrorRecovery 错误恢复策略
 """
-import asyncio
 import pytest
-import time
 from config import AgentConfig
 from security.permission_manager import PermissionManager
-from security.intent_classifier import IntentClassifier
+from security.intent_classifier import CommandRiskResult, IntentClassifier
 from managers.task_manager import TaskManager
 from perception.aggregator import PerceptionAggregator
-from core.error_recovery import ErrorRecovery, RecoveryStrategy
+from perception.collector import RawSnapshot
+from core.error_recovery import ErrorRecovery, RecoveryAttempt, RecoveryStrategy
+
+
+def _l3_result(*, risk_level, needs_human, reversible, category="file"):
+    return CommandRiskResult(
+        risk_level=risk_level,
+        reason="deterministic L3 test result",
+        blast_radius="filesystem",
+        reversible=reversible,
+        needs_human=needs_human,
+        suggested_action="confirm" if needs_human else "allow",
+        classifier="llm",
+        category=category,
+    )
 
 
 class TestPermissionManager:
@@ -46,11 +58,18 @@ class TestPermissionManager:
         assert decision.risk_level == "LOW"
 
     @pytest.mark.asyncio
-    async def test_plan_mode_rejects_write(self):
+    async def test_plan_mode_rejects_write(self, monkeypatch):
         """测试 plan 模式拒绝写操作（HIGH + plan + not reversible → deny）"""
         config = AgentConfig(mode="plan")
         clf = IntentClassifier(config)
         pm = PermissionManager(config)
+
+        async def fake_l3(*_args, **_kwargs):
+            return _l3_result(
+                risk_level="HIGH", needs_human=True, reversible=False
+            )
+
+        monkeypatch.setattr(clf, "_check_l3_llm", fake_l3)
 
         risk_result = await clf.classify_command("rm /tmp/test.txt")
         decision = pm.check("exec_bash", {"cmd": "rm /tmp/test.txt"}, risk_result=risk_result)
@@ -58,24 +77,42 @@ class TestPermissionManager:
         assert "Plan mode" in decision.reason
 
     @pytest.mark.asyncio
-    async def test_auto_mode_allows_medium_risk(self):
+    async def test_auto_mode_allows_medium_risk(self, monkeypatch):
         """测试 auto 模式自动放行中等风险操作"""
         config = AgentConfig(mode="auto")
         clf = IntentClassifier(config)
         pm = PermissionManager(config)
 
-        risk_result = await clf.classify_command("mv /tmp/a /tmp/b")
-        if risk_result.risk_level == "MEDIUM" and not risk_result.needs_human:
-            decision = pm.check("exec_bash", {"cmd": "mv /tmp/a /tmp/b"}, risk_result=risk_result)
-            assert decision.behavior == "allow"
-        # else: MEDIUM → L3 stub returns needs_human=True, which forces ask even in auto mode
+        async def fake_l3(*_args, **_kwargs):
+            return _l3_result(
+                risk_level="MEDIUM", needs_human=False, reversible=True
+            )
+
+        monkeypatch.setattr(clf, "_check_l3_llm", fake_l3)
+
+        risk_result = await clf.classify_command("custom-file-operation /tmp/a")
+        assert risk_result.risk_level == "MEDIUM"
+        assert risk_result.needs_human is False
+        decision = pm.check(
+            "exec_bash",
+            {"cmd": "custom-file-operation /tmp/a"},
+            risk_result=risk_result,
+        )
+        assert decision.behavior == "allow"
 
     @pytest.mark.asyncio
-    async def test_ask_for_high_risk(self):
+    async def test_ask_for_high_risk(self, monkeypatch):
         """测试高风险操作询问用户（default 模式下 HIGH → ask）"""
         config = AgentConfig(mode="default")
         clf = IntentClassifier(config)
         pm = PermissionManager(config)
+
+        async def fake_l3(*_args, **_kwargs):
+            return _l3_result(
+                risk_level="HIGH", needs_human=True, reversible=False
+            )
+
+        monkeypatch.setattr(clf, "_check_l3_llm", fake_l3)
 
         risk_result = await clf.classify_command("rm /tmp/test.txt")
         decision = pm.check("exec_bash", {"cmd": "rm /tmp/test.txt"}, risk_result=risk_result)
@@ -94,7 +131,6 @@ class TestPermissionManager:
         """空命令直接拒绝"""
         config = AgentConfig(mode="default")
         pm = PermissionManager(config)
-        clf = IntentClassifier(config)
 
         decision = pm.check("exec_bash", {"cmd": ""})
         assert decision.behavior == "deny"
@@ -103,9 +139,9 @@ class TestPermissionManager:
 class TestTaskManager:
     """TaskManager 测试"""
 
-    def test_create_task(self):
+    def test_create_task(self, tmp_path):
         """测试创建任务"""
-        config = AgentConfig()
+        config = AgentConfig(db_path=str(tmp_path / "tasks.db"))
         tm = TaskManager(config)
 
         task = tm.create_task("Test task", risk_level="MEDIUM")
@@ -113,9 +149,9 @@ class TestTaskManager:
         assert task.title == "Test task"
         assert task.risk_level == "MEDIUM"
 
-    def test_state_transitions(self):
+    def test_state_transitions(self, tmp_path):
         """测试状态转移"""
-        config = AgentConfig()
+        config = AgentConfig(db_path=str(tmp_path / "tasks.db"))
         tm = TaskManager(config)
 
         task = tm.create_task("Test task")
@@ -130,36 +166,38 @@ class TestTaskManager:
         task = tm.transition(task.id, "success")
         assert task.status == "success"
 
-    def test_invalid_transition(self):
+    def test_invalid_transition(self, tmp_path):
         """测试无效的状态转移"""
-        config = AgentConfig()
+        config = AgentConfig(db_path=str(tmp_path / "tasks.db"))
         tm = TaskManager(config)
 
         task = tm.create_task("Test task")
         with pytest.raises(ValueError):
             tm.transition(task.id, "success")  # pending 不能直接转移到 success
 
-    def test_blocking_tasks(self):
+    def test_blocking_tasks(self, tmp_path):
         """测试任务阻塞"""
-        config = AgentConfig()
+        config = AgentConfig(db_path=str(tmp_path / "tasks.db"))
         tm = TaskManager(config)
 
         task1 = tm.create_task("Task 1")
         task2 = tm.create_task("Task 2")
 
         # Task 2 被 Task 1 阻塞
-        tm.transition(task2.id, "blocked", blocked_by=[task1.id])
+        task2 = tm.transition(task2.id, "blocked", blocked_by=[task1.id])
         assert task2.status == "blocked"
+        assert task2.blocked_by == [task1.id]
 
         # Task 1 完成，解除 Task 2 的阻塞
+        tm.transition(task1.id, "running")
         tm.transition(task1.id, "success")
         unblocked = tm.unblock_tasks(task1.id)
         assert len(unblocked) == 1
         assert unblocked[0].id == task2.id
 
-    def test_list_tasks_by_status(self):
+    def test_list_tasks_by_status(self, tmp_path):
         """测试按状态列出任务"""
-        config = AgentConfig()
+        config = AgentConfig(db_path=str(tmp_path / "tasks.db"))
         tm = TaskManager(config)
 
         tm.create_task("Task 1")
@@ -179,34 +217,71 @@ class TestPerceptionAggregator:
     """PerceptionAggregator 测试"""
 
     @pytest.mark.asyncio
-    async def test_snapshot(self):
+    async def test_snapshot(self, monkeypatch):
         """测试系统快照"""
         config = AgentConfig()
         pa = PerceptionAggregator(config)
 
+        raw = RawSnapshot(
+            timestamp=123.0,
+            load_avg=(0.1, 0.2, 0.3),
+            mem_total_b=1024,
+            mem_avail_b=512,
+            swap_total_b=0,
+            swap_used_b=0,
+            disks=[],
+            processes=[],
+            networks=[],
+            log_errors=[],
+            errors={},
+        )
+
+        async def fake_collect():
+            return raw
+
+        monkeypatch.setattr(pa._collector, "collect", fake_collect)
+
         snapshot = await pa.snapshot()
-        assert snapshot.timestamp > 0
-        assert isinstance(snapshot.disk, list)
-        assert isinstance(snapshot.processes, list)
-        assert isinstance(snapshot.network, list)
-        assert isinstance(snapshot.load_average, tuple)
-        assert len(snapshot.load_average) == 3
+        assert snapshot.timestamp == 123.0
+        assert snapshot.has_change is False
+        assert snapshot.alerts == []
+        assert pa.get_last_snapshot() is raw
 
     @pytest.mark.asyncio
-    async def test_snapshot_to_dict(self):
+    async def test_snapshot_to_dict(self, monkeypatch):
         """测试快照转换为字典"""
         config = AgentConfig()
         pa = PerceptionAggregator(config)
+
+        raw = RawSnapshot(
+            timestamp=456.0,
+            load_avg=(0.0, 0.0, 0.0),
+            mem_total_b=0,
+            mem_avail_b=0,
+            swap_total_b=0,
+            swap_used_b=0,
+            disks=[],
+            processes=[],
+            networks=[],
+            log_errors=[],
+            errors={},
+        )
+
+        async def fake_collect():
+            return raw
+
+        monkeypatch.setattr(pa._collector, "collect", fake_collect)
 
         snapshot = await pa.snapshot()
         data = pa.to_dict(snapshot)
 
         assert "timestamp" in data
-        assert "disk" in data
-        assert "processes" in data
-        assert "network" in data
-        assert "load_average" in data
-        assert "memory_available_gb" in data
+        assert data == {
+            "timestamp": 456.0,
+            "has_change": False,
+            "alerts": [],
+            "all_alerts_count": 0,
+        }
 
 
 class TestErrorRecovery:
@@ -288,7 +363,7 @@ class TestErrorRecovery:
         # 添加 3 次失败
         for _ in range(3):
             er._attempts.append(
-                er._attempts.__class__(
+                RecoveryAttempt(
                     strategy=RecoveryStrategy.BACKOFF,
                     attempt_num=1,
                     delay_ms=100,

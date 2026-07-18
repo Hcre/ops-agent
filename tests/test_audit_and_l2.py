@@ -170,24 +170,14 @@ def test_audit_logger_writes_8_phases_to_jsonl(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 @pytest.mark.skipif(
-    sys.platform.startswith("win"),
-    reason="AgentLoop.__init__ 触发 security.intent_classifier 在 Windows 上因 pwd 不可用而失败",
+    sys.platform.startswith("win") or not hasattr(os, "getuid"),
+    reason="AgentLoop security initialization requires POSIX identity APIs",
 )
 def test_agent_loop_audit_method_handles_none(tmp_path) -> None:
     """agent_loop._audit 在 auditor=None 时应静默跳过。"""
     from config import AgentConfig
     from core.agent_loop import AgentLoop
-    from unittest.mock import MagicMock
-
-    config = MagicMock(spec=AgentConfig)
-    config.get_model_profile.return_value = {
-        "api_key_env": "OPENAI_API_KEY",
-        "base_url": "https://example.com",
-        "model_id": "test-model",
-        "context_limit": 8000,
-    }
-    config.max_turns = 5
-    config.audit_dir = str(tmp_path)
+    config = AgentConfig(audit_dir=str(tmp_path), db_path=str(tmp_path / "state.db"))
 
     loop = AgentLoop(config=config, registry=None, auditor=None)
     loop._audit(  # noqa: SLF001 — 测试私有方法
@@ -204,28 +194,20 @@ def test_agent_loop_audit_method_handles_none(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 @pytest.mark.skipif(
-    sys.platform.startswith("win"),
-    reason="同上，Windows 跳过",
+    sys.platform.startswith("win") or not hasattr(os, "getuid"),
+    reason="AgentLoop security initialization requires POSIX identity APIs",
 )
 def test_phase5_archive_writes_to_jsonl(tmp_path) -> None:
     """直接调用 _phase5_archive 应产生一条 complete 记录的 JSONL。"""
     from managers.audit_logger import AuditLogger, set_audit_logger
     from config import AgentConfig
     from core.agent_loop import AgentLoop, LoopState
-    from unittest.mock import MagicMock
 
     session_id = "test-archive"
     auditor = AuditLogger(audit_dir=tmp_path, session_id=session_id)
     set_audit_logger(auditor)
 
-    config = MagicMock(spec=AgentConfig)
-    config.get_model_profile.return_value = {
-        "api_key_env": "OPENAI_API_KEY",
-        "base_url": "https://example.com",
-        "model_id": "test-model",
-        "context_limit": 8000,
-    }
-    config.max_turns = 5
+    config = AgentConfig(audit_dir=str(tmp_path), db_path=str(tmp_path / "state.db"))
 
     loop = AgentLoop(config=config, registry=None, auditor=auditor, session_id=session_id)
     state = LoopState(messages=[], session_id=session_id, turn_count=3)

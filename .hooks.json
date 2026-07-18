@@ -9,12 +9,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "bash",
+        "matcher": "exec_bash",
         "command": "python hooks/pre_tool/01_injection_check.py",
         "description": "检测提示词注入（exit 1 阻断，exit 0 继续）"
       },
       {
-        "matcher": "bash",
+        "matcher": "exec_bash",
         "command": "python hooks/pre_tool/02_blacklist_check.py",
         "description": "绝对黑名单检查（rm -rf / 等，exit 1 阻断）"
       },
@@ -22,11 +22,6 @@
         "matcher": "*",
         "command": "python hooks/pre_tool/03_risk_validator.py",
         "description": "危险参数校验（exit 1=HIGH阻断，exit 2=注入警告）"
-      },
-      {
-        "matcher": "*",
-        "command": "python hooks/pre_tool/04_snapshot_hook.py",
-        "description": "执行前快照（exit 2 注入快照路径到上下文）"
       }
     ],
     "PostToolUse": [

@@ -12,6 +12,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path, PurePosixPath
+import re
+import shlex
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -130,9 +133,27 @@ class HookManager:
         cmd = hook.get("command", "")
         env = {**os.environ, "HOOK_PAYLOAD": json.dumps(payload)}
         try:
+            if not isinstance(cmd, str) or re.search(r";|&&|\|\||\||\$\(|[<>]", cmd):
+                raise ValueError("Hook command contains forbidden shell syntax")
+            argv = shlex.split(cmd)
+            if len(argv) != 2 or argv[0] not in {"python", "python3"}:
+                raise ValueError("Hook command must be exactly: python[3] <script>")
+            relative = PurePosixPath(argv[1])
+            if relative.is_absolute() or ".." in relative.parts or "\\" in argv[1]:
+                raise ValueError("Hook script must be a repo-relative path")
+            repo_root = Path(__file__).resolve().parents[1]
+            candidate = repo_root / relative
+            current = repo_root
+            for part in relative.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("Hook script path must not contain symlinks")
+            resolved = candidate.resolve()
+            if repo_root not in resolved.parents or not resolved.is_file():
+                raise ValueError("Hook script is missing or escapes repository")
             proc = subprocess.run(
-                cmd,
-                shell=True,
+                [argv[0], argv[1]],
+                shell=False,
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -142,7 +163,7 @@ class HookManager:
         except subprocess.TimeoutExpired:
             return 1, "Hook 超时（>10s）"
         except Exception as e:
-            return 1, f"Hook 执行异常: {e}"
+            return 1, f"Hook 执行失败: {e}"
 
     def set_mode(self, mode: str) -> None:
         """同步权限模式到环境变量，Hook 脚本可读取 AGENT_MODE。"""

@@ -103,9 +103,9 @@ class AgentConfig:
     circuit_fail_threshold: int = 3   # 连续失败次数触发 OPEN
     circuit_reset_timeout: int = 60   # OPEN → HALF_OPEN 等待秒数
 
-    # 快照（OpsAgent）
-    snapshot_max_size_mb: int = 100   # 超过则仅保存元数据 + diff
-    snapshot_retention_hours: int = 24
+    broker_command_timeout_s: int = 30
+    broker_timeout_max_s: int = 300
+    broker_kill_grace_s: float = 1.0
 
     # 上下文压缩（s06）
     context_large_output_threshold: int = 10000  # chars
@@ -121,7 +121,6 @@ class AgentConfig:
     hooks_config: str = ".hooks.json"
     memory_dir: str = ".memory"
     audit_dir: str = ".audit"
-    snapshot_dir: str = ".snapshots"
     tasks_dir: str = ".tasks"
     skills_dir: str = "skills"
 

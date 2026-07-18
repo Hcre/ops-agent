@@ -1,11 +1,10 @@
 """
-tests/test_deep_perception.py - 深度感知工具集成测试
+scripts/manual_tests/deep_perception.py - 深度感知工具手工演示
 目标：模拟主循环，展示工具返回给 LLM 的原始字符串。
 """
 import asyncio
 import os
 import sys
-import json
 import time
 from rich.console import Console
 from rich.panel import Panel
@@ -44,7 +43,8 @@ def show_llm_view(res: ToolResult, title: str):
     
     # 根据内容类型选择高亮
     lexer = "markdown" if "##" in content else "text"
-    if content.strip().startswith("{"): lexer = "json"
+    if content.strip().startswith("{"):
+        lexer = "json"
 
     console.print(Panel(
         meta_table, 

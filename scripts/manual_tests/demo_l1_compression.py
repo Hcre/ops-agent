@@ -1,5 +1,5 @@
 """
-demo_l1_compression.py — 真实 bash 命令模拟对话，展示 L1 压缩效果
+scripts/manual_tests/demo_l1_compression.py — 真实 bash 命令模拟对话，展示 L1 压缩效果
 """
 
 import json
@@ -25,7 +25,8 @@ def exec_bash(cmd: str) -> str:
 def make_user_msg(text, turn):   return {"role":"user","content":text,"_turn":turn}
 def make_assistant(text, turn, reasoning=""):
     m = {"role":"assistant","content":text,"_turn":turn}
-    if reasoning: m["reasoning_content"] = reasoning
+    if reasoning:
+        m["reasoning_content"] = reasoning
     return m
 
 def make_tool_call(text, tool, cmd, turn):

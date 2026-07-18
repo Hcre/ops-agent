@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -264,20 +264,12 @@ class Collector:
         )
         if not ok or not out.strip():
             return []
-        return [l for l in out.splitlines() if l.strip()]
+        return [line for line in out.splitlines() if line.strip()]
 
     # ------------------------------------------------------------------
     # 内部工具
     # ------------------------------------------------------------------
 
     async def _run(self, cmd: str) -> tuple[bool, str]:
-        try:
-            proc = await asyncio.create_subprocess_shell(
-                cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=self._timeout)
-            return True, stdout.decode("utf-8", errors="replace").strip()
-        except Exception:
-            return False, ""
+        del cmd
+        return False, ""

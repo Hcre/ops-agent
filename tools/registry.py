@@ -124,11 +124,10 @@ class ToolRegistry:
 
     def _register_builtin_tools(self) -> None:
         self.register("exec_bash", exec_bash, {
-            "description": "执行单条 bash 命令（支持管道/重定向）",
+            "description": "M0 已禁用；M1 将迁移至只读 SandboxGateway",
             "parameters": {
                 "cmd":      {"type": "string", "description": "bash 命令字符串"},
                 "timeout":  {"type": "number", "description": "超时秒数", "default": 30.0},
-                "cmd_type": {"type": "string", "description": "命令类型 read/file/service", "default": "read"},
             },
             "required": ["cmd"],
         }, category="unknown")  # exec_bash 的 category 由运行时 CommandRiskResult 决定

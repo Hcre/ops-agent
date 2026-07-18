@@ -5,7 +5,6 @@ core/agent_loop.py — OpsAgent 主循环
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -13,20 +12,18 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
-from config import AgentConfig, MODEL_PROFILES
+from config import AgentConfig
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from core.hook_manager import HookManager
-    from core.system_prompt import SystemPromptBuilder
-    from security.intent_classifier import IntentClassifier, IntentResult, CommandRiskResult
+    from security.intent_classifier import IntentClassifier
     from security.permission_manager import PermissionManager
-    from security.prompt_injection import PromptInjectionDetector
     from managers.audit_logger import AuditLogger
     from managers.task_manager import TaskManager
     from perception.aggregator import PerceptionAggregator
@@ -632,24 +629,9 @@ class AgentLoop:
             turn_id=getattr(state, "turn_count", 0) if state else 0,
         )
 
-        # 审计: snapshot（仅 exec_bash，决策后立即记录意图快照）
-        if tool_name == "exec_bash":
-            self._audit(
-                phase="snapshot",
-                outcome="success",
-                source="core",
-                initiator="agent_loop",
-                detail={
-                    "cmd_preview": tool_args.get("cmd", "")[:200],
-                    "risk_level": risk_result.risk_level if risk_result else "UNKNOWN",
-                    "blast_radius": risk_result.blast_radius if risk_result else "",
-                },
-                turn_id=getattr(state, "turn_count", 0) if state else 0,
-            )
-
         # Advisory Hook（advisory 模式：仅记录 exit 2 的 notifications，不阻断主流程）
         try:
-            hook_result = await ctx.hook_mgr.run_hooks(
+            await ctx.hook_mgr.run_hooks(
                 "PreToolUse",
                 {
                     "tool_name": tool_name,
@@ -870,7 +852,6 @@ class AgentLoop:
 
     def _build_tool_use_context(self, state: LoopState) -> ToolUseContext:
         """每轮构建工具执行上下文总线。"""
-        from tools.exec_tools import _broker
         return ToolUseContext(
             handlers=self._tool_handlers,
             permission_mgr=self._perm_mgr,
@@ -881,7 +862,7 @@ class AgentLoop:
             task_mgr=self._task_mgr,
             error_recovery=self._error_recovery,
             perception_agg=self._perception_agg,
-            broker=_broker,
+            broker=None,
             auditor=self._auditor,
         )
 

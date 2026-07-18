@@ -13,7 +13,6 @@ MCP 模式：python main.py --mcp
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import uuid
 from pathlib import Path
@@ -53,21 +52,6 @@ def _check_privilege_users() -> None:
     pass
 
 
-def _init_privilege_broker(config: object) -> None:
-    """初始化 PrivilegeBroker 并注入到 exec_tools。
-
-    sudo 环境未就绪时打印警告并继续（开发环境回退到直接执行）。
-    """
-    from security.privilege_broker import PrivilegeBroker
-    from tools.exec_tools import set_privilege_broker
-    try:
-        broker = PrivilegeBroker(config)
-        set_privilege_broker(broker)
-        print("[安全] PrivilegeBroker 初始化成功，最小权限执行已启用")
-    except RuntimeError as e:
-        print(f"[警告] PrivilegeBroker 初始化失败，回退到直接执行（仅限开发环境）:\n{e}")
-
-
 def _init_audit_logger(config: object, session_id: str) -> None:
     """初始化 AuditLogger 并注册到全局单例。
 
@@ -93,7 +77,7 @@ async def main() -> None:
     from tools.mcp_client import MCPClientManager
 
     config = AgentConfig()
-    _init_privilege_broker(config)
+    print("[安全] command execution: DISABLED_UNTIL_SANDBOX")
 
     # 初始化 AuditLogger（必须在 AgentLoop 之前，因为 AgentLoop 启动时会调用 _phase0_init）
     session_id = str(uuid.uuid4())

@@ -1,0 +1,37 @@
+version: 1
+entries:
+  # M0 baseline: every discovered entry is reviewed, and none is an enabled
+  # untrusted host action. Fields intentionally repeat to keep review explicit.
+  - &trusted
+    entry_id: core/hook_manager.py:_run_single_hook:process_exec
+    module: core/hook_manager.py
+    symbol: _run_single_hook
+    kind: process_exec
+    owner: ops-agent
+    classification: trusted_control_plane
+    argument_construction: fixed hook config validated by inventory checker
+    shell: false
+    timeout: bounded
+    credential_access: none
+    reviewer: security
+    expires_at: '9999-12-31T23:59:59Z'
+  - {<<: *trusted, entry_id: 'hooks/post_tool/01_audit_logger.py:<hook>:hook_command', module: hooks/post_tool/01_audit_logger.py, symbol: '<hook>', kind: hook_command}
+  - {<<: *trusted, entry_id: 'hooks/post_tool/02_circuit_check.py:<hook>:hook_command', module: hooks/post_tool/02_circuit_check.py, symbol: '<hook>', kind: hook_command}
+  - {<<: *trusted, entry_id: 'hooks/pre_tool/01_injection_check.py:<hook>:hook_command', module: hooks/pre_tool/01_injection_check.py, symbol: '<hook>', kind: hook_command}
+  - {<<: *trusted, entry_id: 'hooks/pre_tool/02_blacklist_check.py:<hook>:hook_command', module: hooks/pre_tool/02_blacklist_check.py, symbol: '<hook>', kind: hook_command}
+  - {<<: *trusted, entry_id: 'hooks/pre_tool/03_risk_validator.py:<hook>:hook_command', module: hooks/pre_tool/03_risk_validator.py, symbol: '<hook>', kind: hook_command}
+  - {<<: *trusted, entry_id: 'hooks/session_init.py:<hook>:hook_command', module: hooks/session_init.py, symbol: '<hook>', kind: hook_command}
+  - {<<: *trusted, entry_id: 'ops_agent_cli.py:main:cli_entry', module: ops_agent_cli.py, symbol: main, kind: cli_entry}
+  - {<<: *trusted, entry_id: 'security/privilege_broker.py:_preflight_check:process_exec', module: security/privilege_broker.py, symbol: _preflight_check}
+  - {<<: *trusted, entry_id: 'security/privilege_broker.py:execute:process_exec', module: security/privilege_broker.py, symbol: execute}
+  - &tool {<<: *trusted, entry_id: 'tools/mcp_server.py:exec_bash:tool_registration', module: tools/mcp_server.py, symbol: exec_bash, kind: tool_registration, classification: forbidden_host_execution}
+  - {<<: *tool, entry_id: 'tools/mcp_server.py:get_disk_detail:tool_registration', symbol: get_disk_detail}
+  - {<<: *tool, entry_id: 'tools/mcp_server.py:get_logs:tool_registration', symbol: get_logs}
+  - {<<: *tool, entry_id: 'tools/mcp_server.py:get_network_detail:tool_registration', symbol: get_network_detail}
+  - {<<: *tool, entry_id: 'tools/mcp_server.py:get_process_detail:tool_registration', symbol: get_process_detail}
+  - {<<: *tool, entry_id: 'tools/mcp_server.py:get_system_snapshot:tool_registration', symbol: get_system_snapshot}
+  - {<<: *tool, entry_id: 'tools/mcp_server.py:list_dir:tool_registration', symbol: list_dir, classification: trusted_control_plane}
+  - {<<: *tool, entry_id: 'tools/mcp_server.py:read_file:tool_registration', symbol: read_file, classification: trusted_control_plane}
+  - {<<: *tool, entry_id: 'tools/registry.py:_register_builtin_tools:tool_registration', module: tools/registry.py, symbol: _register_builtin_tools, classification: trusted_control_plane}
+  - {<<: *tool, entry_id: 'tools/registry.py:_register_perception_tools:tool_registration', module: tools/registry.py, symbol: _register_perception_tools}
+  - {<<: *tool, entry_id: 'tools/registry.py:_register_skill_tools:tool_registration', module: tools/registry.py, symbol: _register_skill_tools, classification: trusted_control_plane, counterpart_exceptions: [load_skill]}

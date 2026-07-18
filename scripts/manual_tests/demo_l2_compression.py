@@ -1,5 +1,5 @@
 """
-demo_l2_compression.py — 模拟多轮对话，触发 L2 全量摘要 + 调试日志
+scripts/manual_tests/demo_l2_compression.py — 模拟多轮对话，触发 L2 全量摘要 + 调试日志
 """
 
 import asyncio
@@ -7,6 +7,8 @@ import json
 import sys
 import os
 import uuid
+from pathlib import Path
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.context_compressor import ContextCompressor
