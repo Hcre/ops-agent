@@ -480,3 +480,41 @@ Remaining work:
 2. Phase 3: React frontend MVP.
 3. Phase 4: `/web start|stop|status` managed lifecycle.
 4. Phase 5: Kylin upload/deploy package.
+
+
+---
+
+## 15. Execute Log: Phase 2 FastAPI Backend Skeleton
+
+Implemented:
+
+- Added the `api/` FastAPI control plane.
+- Replaced the `ops web` placeholder with a real Uvicorn server.
+- Added health, public config, session/message, task, and audit endpoints.
+- Kept Web message execution disabled until approval handling is moved out of the CLI UI.
+- Added focused API tests and public README startup instructions.
+
+Frontend reference decision:
+
+- Primary interaction reference: Open WebUI Computer for chat, tool activity, task state, and inline approval.
+- Secondary operations reference: Cockpit for glanceable Linux host status, logs, services, and terminal density.
+- OpsAgent will use a chat-first three-region layout: navigation, conversation/tool timeline, and contextual task/audit panel.
+
+Validation:
+
+```text
+python -m pytest tests/test_web_api.py tests/test_task_state_activation.py -q -p no:cacheprovider -> 9 passed
+python ops_agent_cli.py web --help -> PASS
+GET /api/health -> 200
+GET /docs -> 200
+compile selected Python files -> PASS
+git diff --check -> PASS
+```
+
+Remaining:
+
+1. Phase 3 React frontend MVP.
+2. Web-safe AgentService and pending approval state.
+3. FastAPI static frontend serving.
+4. Kylin/LoongArch release package and systemd deployment.
+5. Resolve the Pydantic v2 LoongArch build risk before Phase 5.

@@ -149,6 +149,15 @@ venv.bak/
 *.sqlite
 *.sqlite3
 
+# OpsAgent local runtime state
+.memory/
+.audit/
+.snapshots/
+.tasks/
+.task_outputs/
+.agent-memory/
+.expcap/
+
 
 # Spyder project settings
 .spyderproject

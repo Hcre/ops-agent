@@ -30,8 +30,15 @@ def build_parser() -> argparse.ArgumentParser:
     mcp = subparsers.add_parser("mcp", help="run the MCP stdio server")
     mcp.set_defaults(func=_run_mcp)
 
-    web = subparsers.add_parser("web", help="show Web Console status (FastAPI phase pending)")
-    web.set_defaults(func=_run_web_placeholder)
+    web = subparsers.add_parser("web", help="run the OpsAgent Web Console backend")
+    web.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="interface to bind (use 0.0.0.0 for remote access)",
+    )
+    web.add_argument("--port", type=_port, default=8000, help="TCP port (default: 8000)")
+    web.add_argument("--reload", action="store_true", help="reload on source changes (development only)")
+    web.set_defaults(func=_run_web)
 
     return parser
 
@@ -50,8 +57,23 @@ def _run_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_web_placeholder(args: argparse.Namespace) -> int:
-    print("Web Console is planned for the FastAPI/React phase. Use `ops agent` then `/web status` for now.")
+def _port(value: str) -> int:
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("port must be between 1 and 65535")
+    return port
+
+
+def _run_web(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    uvicorn.run(
+        "api.app:create_app",
+        factory=True,
+        host=args.host,
+        port=args.port,
+        reload=args.reload,
+    )
     return 0
 
 

@@ -236,3 +236,42 @@ class ToolRegistry:
                 },
             },
         }
+
+    def filtered(self, allowed_names: frozenset[str]) -> "FilteredToolRegistry":
+        """Return a positive-allowlist view without copying tool handlers."""
+        return FilteredToolRegistry(self, allowed_names)
+
+
+class FilteredToolRegistry:
+    """Registry view that never exposes tools outside its positive allowlist."""
+
+    def __init__(self, source: ToolRegistry, allowed_names: frozenset[str]) -> None:
+        self._tools = {
+            name: entry
+            for name in allowed_names
+            if (entry := source.get_entry(name)) is not None
+        }
+
+    @property
+    def handlers(self) -> dict[str, Callable]:
+        return {name: entry.handler for name, entry in self._tools.items()}
+
+    def get_handler(self, tool_name: str) -> Callable | None:
+        entry = self._tools.get(tool_name)
+        return entry.handler if entry else None
+
+    def get_entry(self, tool_name: str) -> Optional[ToolEntry]:
+        return self._tools.get(tool_name)
+
+    async def call(self, tool_name: str, **kwargs: Any) -> Any:
+        entry = self._tools.get(tool_name)
+        if entry is None:
+            raise ValueError(f"Tool not allowed: {tool_name}")
+        return await entry.handler(**kwargs)
+
+    def get_schemas(self) -> list[dict[str, Any]]:
+        return [entry.schema for entry in self._tools.values()]
+
+    def get_schema(self, tool_name: str) -> dict[str, Any] | None:
+        entry = self._tools.get(tool_name)
+        return entry.schema if entry else None

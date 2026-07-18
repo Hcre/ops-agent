@@ -5,7 +5,6 @@ core/agent_loop.py — OpsAgent 主循环
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -13,20 +12,18 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
-from config import AgentConfig, MODEL_PROFILES
+from config import AgentConfig
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from core.hook_manager import HookManager
-    from core.system_prompt import SystemPromptBuilder
-    from security.intent_classifier import IntentClassifier, IntentResult, CommandRiskResult
+    from security.intent_classifier import IntentClassifier
     from security.permission_manager import PermissionManager
-    from security.prompt_injection import PromptInjectionDetector
     from managers.audit_logger import AuditLogger
     from managers.task_manager import TaskManager
     from perception.aggregator import PerceptionAggregator
@@ -159,6 +156,9 @@ class AgentLoop:
         registry=None,
         auditor: "AuditLogger | None" = None,
         session_id: str | None = None,
+        ui=None,
+        event_sink=None,
+        allowed_tool_names: frozenset[str] | None = None,
     ) -> None:
         self.config = config
         profile = config.get_model_profile()
@@ -177,18 +177,24 @@ class AgentLoop:
         from security.permission_manager import PermissionManager
         from core.hook_manager import HookManager
         from core.system_prompt import SystemPromptBuilder
-        from core import ui
         from tools.registry import ToolRegistry
         from managers.task_manager import TaskManager
         from perception.aggregator import PerceptionAggregator
         from core.error_recovery import ErrorRecovery
 
+        if ui is None:
+            from core import ui as terminal_ui
+            ui = terminal_ui
+        self._ui = ui
+
         self._injection = PromptInjectionDetector()
         self._intent = IntentClassifier(config)
         self._perm_mgr = PermissionManager(config)
-        self._hook_mgr = HookManager(config)
+        self._hook_mgr = HookManager(config, ui)
         self._prompt_builder = SystemPromptBuilder(config)
-        self._ui = ui
+        self._event_sink = event_sink
+        self._allowed_tool_names = allowed_tool_names
+        self._initialized = False
         self._auditor = auditor  # 来自 main.py 注入，可能为 None
 
         # Week 2 组件
@@ -206,6 +212,15 @@ class AgentLoop:
     # 审计辅助方法
     # ------------------------------------------------------------------
 
+    def _emit(self, event_type: str, payload: dict) -> None:
+        """Best-effort transient UI event; JSONL remains the audit truth."""
+        if self._event_sink is None:
+            return
+        try:
+            self._event_sink.emit(event_type, payload)
+        except Exception as exc:
+            logger.warning("agent event emit failed: event=%s error=%s", event_type, exc)
+
     def _audit(
         self,
         phase: str,
@@ -215,33 +230,62 @@ class AgentLoop:
         detail: dict,
         turn_id: int = 0,
     ) -> None:
-        """安全地写入一条审计记录。auditor 为 None 时静默跳过。"""
-        if self._auditor is None:
-            return
-        try:
-            self._auditor.log(
-                phase=phase,
-                outcome=outcome,
-                turn_id=turn_id,
-                source=source,
-                initiator=initiator,
-                detail=detail,
-            )
-        except Exception as e:
-            # 审计失败不阻断主流程
-            logger.warning("audit log failed: phase=%s error=%s", phase, e)
+        """Write durable audit data and a bounded presentation event."""
+        if self._auditor is not None:
+            try:
+                self._auditor.log(
+                    phase=phase,
+                    outcome=outcome,
+                    turn_id=turn_id,
+                    source=source,
+                    initiator=initiator,
+                    detail=detail,
+                )
+            except Exception as exc:
+                logger.warning("audit log failed: phase=%s error=%s", phase, exc)
 
+        safe_detail = {
+            key: detail[key]
+            for key in (
+                "tool_name",
+                "behavior",
+                "risk_level",
+                "turn",
+                "finish_reason",
+                "has_tool_calls",
+            )
+            if key in detail
+        }
+        self._emit(
+            "phase.changed",
+            {
+                "phase": phase,
+                "outcome": outcome,
+                "source": source,
+                "turn_id": turn_id,
+                "detail": safe_detail,
+            },
+        )
     # ------------------------------------------------------------------
     # 公开入口
     # ------------------------------------------------------------------
 
+    async def initialize(self) -> None:
+        """Initialize per-session runtime state once."""
+        if self._initialized:
+            return
+        await self._phase0_init()
+        self._initialized = True
+
+
     async def run(self) -> None:
         """启动 REPL 主循环（Phase 0 初始化 + while True）"""
-        await self._phase0_init()
+        await self.initialize()
 
         state = LoopState(
             messages=[],
-            session_id=str(uuid.uuid4()),
+            session_id=self._session_id,
+            permission_mode=self.config.mode,
         )
 
         # OpsAgent Shell slash commands. Natural language remains the default path.
@@ -278,15 +322,16 @@ class AgentLoop:
                 continue
 
             try:
-                answer = await self._handle_message(user_input, state)
+                answer = await self.handle_message(user_input, state)
                 self._ui.print_answer(answer)
             except Exception as e:
                 self._ui.print_error(str(e))
 
     # ------------------------------------------------------------------
 
-    async def _handle_message(self, user_input: str, state: LoopState) -> str:
+    async def handle_message(self, user_input: str, state: LoopState) -> str:
         """处理单条用户输入，返回最终回答。"""
+        await self.initialize()
         # 每次新问题重置轮次计数（turn_count 是单次对话的轮次，不是 session 累计）
         state.turn_count = 0
         # --- 官方建议：每个新问题开始前，清理历史消息中的推理内容 ---
@@ -470,6 +515,7 @@ class AgentLoop:
                         self._ui.stop_thought()
                         thought_started = False
                     full_content += delta.content
+                    self._emit("assistant.delta", {"text": delta.content})
 
                 # tool_calls：工具调用（累积，不流式处理）
                 if delta.tool_calls:
@@ -550,12 +596,49 @@ class AgentLoop:
     # Phase 4: 安全执行
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _safe_event_arguments(raw_arguments: str) -> dict:
+        try:
+            parsed = json.loads(raw_arguments) if raw_arguments.strip() else {}
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        safe = {}
+        for key, value in parsed.items():
+            lowered = key.lower()
+            if any(token in lowered for token in ("password", "secret", "token", "key")):
+                safe[key] = "[redacted]"
+                continue
+            rendered = str(value)
+            safe[key] = rendered[:200] + ("..." if len(rendered) > 200 else "")
+        return safe
+
+
     async def _phase4_execute(
         self, tool_calls: list, ctx: ToolUseContext, state: LoopState | None = None
     ) -> None:
         """处理所有 tool_call，结果直接追加到 ctx.messages。"""
         for tc in tool_calls:
+            self._emit(
+                "tool.started",
+                {
+                    "tool_name": tc.function.name,
+                    "arguments": self._safe_event_arguments(
+                        tc.function.arguments or ""
+                    ),
+                },
+            )
             result = await self._handle_single_tool(tc, ctx, state)
+            self._emit(
+                "tool.completed",
+                {
+                    "tool_name": result.tool_name,
+                    "success": result.success,
+                    "elapsed_ms": round(result.elapsed_ms, 2),
+                    "preview": (result.output if result.success else result.error)[:500],
+                },
+            )
             ctx.messages.append(result.to_llm_message())
 
             # 统计连续拒绝次数，用于熔断
@@ -583,6 +666,30 @@ class AgentLoop:
         """
         tool_name = tool_call.function.name
         raw_arguments = tool_call.function.arguments or ""
+
+        if (
+            self._allowed_tool_names is not None
+            and tool_name not in self._allowed_tool_names
+        ):
+            self._audit(
+                phase="validate",
+                outcome="denied",
+                source="permission",
+                initiator="agent_service",
+                detail={
+                    "tool_name": tool_name,
+                    "behavior": "deny",
+                    "risk_level": "FORBIDDEN",
+                },
+                turn_id=getattr(state, "turn_count", 0) if state else 0,
+            )
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                tool_name=tool_name,
+                success=False,
+                output="",
+                error=f"Web 只读模式不允许工具: {tool_name}",
+            )
 
         # 参数解析失败：直接返回终止性错误，不让 LLM 重试空参数
         try:
@@ -649,7 +756,7 @@ class AgentLoop:
 
         # Advisory Hook（advisory 模式：仅记录 exit 2 的 notifications，不阻断主流程）
         try:
-            hook_result = await ctx.hook_mgr.run_hooks(
+            await ctx.hook_mgr.run_hooks(
                 "PreToolUse",
                 {
                     "tool_name": tool_name,
@@ -979,7 +1086,7 @@ class AgentLoop:
         """Phase 0: 启动初始化。"""
         from core.context_compressor import ContextCompressor
         self._compressor = ContextCompressor(
-            session_id=str(uuid.uuid4()),
+            session_id=self._session_id,
             output_dir=self.config.audit_dir or ".task_outputs",
         )
 

@@ -38,8 +38,9 @@ class HookManager:
       2 → 注入消息（messages += stdout 行）
     """
 
-    def __init__(self, config: "AgentConfig") -> None:
+    def __init__(self, config: "AgentConfig", ui) -> None:
         self._config = config
+        self._ui = ui
         self._hooks: dict[str, list[dict]] = {}
         self._load_config()
 
@@ -52,8 +53,7 @@ class HookManager:
                 data = json.load(f)
             self._hooks = data.get("hooks", {})
         except Exception as e:
-            from core import ui
-            ui.print_error(f"[HookManager] 加载 {path} 失败: {e}")
+            self._ui.print_error(f"[HookManager] 加载 {path} 失败: {e}")
 
     async def run_hooks(
         self,
@@ -66,8 +66,6 @@ class HookManager:
           - hook 有 matcher 字段时，只在 payload["tool_name"] 匹配时执行
           - matcher 为 "*" 或 null 时匹配所有工具
         """
-        from core import ui
-
         hooks = self._hooks.get(event, [])
         if not hooks:
             return HookResult()
@@ -81,13 +79,13 @@ class HookManager:
                 continue
 
             script = hook.get("command", "")
-            ui.print_hook_start(event, script)
+            self._ui.print_hook_start(event, script)
 
             exit_code, stdout, elapsed_ms = await self._run_hook_async(
                 hook, payload or {}
             )
 
-            ui.print_hook_result(event, script, exit_code, elapsed_ms, stdout)
+            self._ui.print_hook_result(event, script, exit_code, elapsed_ms, stdout)
 
             if exit_code == 1:
                 result.blocked = True

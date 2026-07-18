@@ -59,9 +59,11 @@ Step 4: ask_user（CLI 二次确认 HIGH/CRITICAL 风险操作）
 ```bash
 git clone <repo-url> && cd ops-agent
 pip install -r requirements.txt
-cp .env.example .env
-# 编辑 .env，填入 API Key
+npm --prefix web ci
+npm --prefix web run build
 ```
+
+前端构建产物位于 `web/dist/`，不提交到 Git；源码安装或打包时需要先完成上述构建。API Key 通过进程环境变量提供，不写入仓库。
 
 ### 运行
 
@@ -74,6 +76,32 @@ python ops_agent_cli.py agent
 # 安装后运行
 ops agent
 ```
+
+启动只读 Web Agent（默认关闭）：
+
+```powershell
+$env:OPS_WEB_AGENT_MODE = "readonly"
+ops web --host 127.0.0.1 --port 8000
+```
+
+Linux / 麒麟：
+
+```bash
+export OPS_WEB_AGENT_MODE=readonly
+ops web --host 127.0.0.1 --port 8000
+```
+
+源码运行时可将 `ops web` 替换为：
+
+```bash
+python ops_agent_cli.py web --host 127.0.0.1 --port 8000
+```
+
+打开 http://127.0.0.1:8000/ 使用 Web Console，API 文档位于
+http://127.0.0.1:8000/docs。模型对应的 API Key（默认
+`DEEPSEEK_API_KEY`）必须已在环境变量或本地 `.env` 中配置。
+
+> Web 当前提供真实只读 Agent 对话和 SSE 事件，只允许系统快照、磁盘、进程、网络、日志和 runtime skill 六类内置工具。命令执行、文件读写、MCP 和 Web 审批尚未开放。当前版本仅用于本机或可信网络，不应直接暴露到公网。
 
 进入 Shell 后，直接输入自然语言即可交互；以 `/` 开头的是控制命令。
 

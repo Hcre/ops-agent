@@ -171,7 +171,7 @@ def test_audit_logger_writes_8_phases_to_jsonl(tmp_path) -> None:
 
 @pytest.mark.skipif(
     sys.platform.startswith("win"),
-    reason="AgentLoop.__init__ 触发 security.intent_classifier 在 Windows 上因 pwd 不可用而失败",
+    reason="Windows 无交互控制台时默认终端 UI 不可用",
 )
 def test_agent_loop_audit_method_handles_none(tmp_path) -> None:
     """agent_loop._audit 在 auditor=None 时应静默跳过。"""
@@ -205,7 +205,7 @@ def test_agent_loop_audit_method_handles_none(tmp_path) -> None:
 
 @pytest.mark.skipif(
     sys.platform.startswith("win"),
-    reason="同上，Windows 跳过",
+    reason="Windows 无交互控制台时默认终端 UI 不可用",
 )
 def test_phase5_archive_writes_to_jsonl(tmp_path) -> None:
     """直接调用 _phase5_archive 应产生一条 complete 记录的 JSONL。"""

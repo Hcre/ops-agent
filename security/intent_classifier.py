@@ -14,17 +14,21 @@ security/intent_classifier.py — 意图分类器（三层纵深防御）
 from __future__ import annotations
 
 import json
+import getpass
 import logging
 import os
-import pwd
 import re
 import shlex
-import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 import yaml
 from openai import AsyncOpenAI
+
+try:
+    import pwd
+except ImportError:  # Windows does not provide the POSIX account database.
+    pwd = None
 
 from config import ABSOLUTE_BLACKLIST, HIGH_RISK_PREFIXES, READ_PREFIXES
 
@@ -214,11 +218,13 @@ _ACCOUNT_DEFINITIONS = [
 
 def _collect_audit_context(cmd: str, l2_signal: str) -> _L3AuditContext:
     """收集系统硬事实，绝不依赖主 LLM 输出。"""
+    uid = os.getuid() if hasattr(os, "getuid") else -1
+    username = pwd.getpwuid(uid).pw_name if pwd is not None else getpass.getuser()
     return _L3AuditContext(
         cmd=cmd,
         cwd=os.getcwd(),
-        uid=os.getuid(),
-        username=pwd.getpwuid(os.getuid()).pw_name,
+        uid=uid,
+        username=username,
         l2_signal=l2_signal,
         available_accounts=_ACCOUNT_DEFINITIONS,
     )
@@ -619,7 +625,7 @@ class IntentClassifier:
         if not os.path.exists(rules_path):
             return
         try:
-            with open(rules_path) as f:
+            with open(rules_path, encoding="utf-8") as f:
                 data = yaml.safe_load(f)
 
             raw_rules = [
@@ -636,8 +642,10 @@ class IntentClassifier:
                     try:
                         patterns.append(re.compile(p, re.IGNORECASE))
                     except re.error as e:
-                        from core import ui
-                        ui.print_error(f"[IntentClassifier] 规则 {rule['id']} pattern 编译失败: {p!r} — {e}")
+                        logger.error(
+                            "[IntentClassifier] 规则 %s pattern 编译失败: %r — %s",
+                            rule["id"], p, e,
+                        )
                 compiled.append(_CompiledRule(
                     id=rule["id"],
                     description=rule["description"],
@@ -648,8 +656,7 @@ class IntentClassifier:
             self._rules = compiled
 
         except Exception as e:
-            from core import ui
-            ui.print_error(f"[IntentClassifier] 加载规则失败: {e}")
+            logger.error("[IntentClassifier] 加载规则失败: %s", e)
 
     def reload_rules(self) -> None:
         self._rules = []

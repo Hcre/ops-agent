@@ -18,6 +18,8 @@ dependencies = [
     "croniter>=2.0.5",
     "rich>=13.0.0",
     "prompt_toolkit>=3.0.0",
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn>=0.30.0,<1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -37,4 +39,4 @@ ops-agent = "ops_agent_cli:main"
 
 [tool.setuptools]
 py-modules = ["config", "main", "ops_agent_cli"]
-packages = ["core", "tools", "security", "perception", "managers", "rollback", "teams"]
+packages = ["api", "core", "tools", "security", "perception", "managers", "rollback", "teams"]
