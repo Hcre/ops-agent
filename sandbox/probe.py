@@ -216,7 +216,8 @@ def _syscall_probe() -> tuple[dict[str, str], bool]:
                 [CC_PATH, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)]
             )
             if compile_rc != 0:
-                return {**evidence, "probe_status": "COMPILE_FAILED", "compiler_output": compile_output[-512:]}, False
+                del compile_output
+                return {**evidence, "probe_status": "COMPILE_FAILED"}, False
             run_rc, output = _fixed_command([str(binary), str(root)])
             for line in output.splitlines():
                 key, separator, value = line.partition("=")
