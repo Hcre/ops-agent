@@ -389,6 +389,8 @@ textarea:focus-visible {
   min-height: 0;
   flex: 1;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .chat-workspace {
@@ -1705,7 +1707,7 @@ textarea:focus-visible {
 .operations-page {
   width: 100%;
   max-width: 1280px;
-  height: 100%;
+  flex: 1 1 auto;
   min-height: 0;
   margin: 0 auto;
   padding: 22px 28px 52px;
