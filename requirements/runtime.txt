@@ -1,0 +1,18 @@
+# ops-agent runtime requirements (zero Rust, LoongArch-friendly)
+#
+# 不依赖：openai / mcp SDK / jiter / pydantic-core / orjson
+# 使用：httpx 直调 DeepSeek / Qwen3 OpenAI-compatible API
+# pydantic v1 纯 Python 路径（避开 pydantic-core Rust）
+# PyYAML 用 --no-binary 装纯 Python loader
+
+pydantic>=1.10.13,<2      # 纯 Python；避开 pydantic-core
+PyYAML>=6.0.1,<7          # --no-binary PyYAML 装纯 Python
+httpx>=0.23.0,<0.28       # LLM 客户端 + MCP stdio subprocess
+aiosqlite>=0.20           # SQLite 异步（审计 / task）
+croniter>=2.0             # F-11 cron 解析（暂未启用）
+python-dotenv>=1.0        # .env 加载
+rich>=13.7                # Shell UI / 输出美化
+prompt_toolkit>=3.0,<4    # Shell 输入
+anyio>=4.0                # async 抽象（httpx 间接依赖）
+
+# 注：typing-extensions 是 Python 3.11 内置兼容层，无需列

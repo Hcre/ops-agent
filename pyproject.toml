@@ -4,34 +4,53 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ops-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "Linux enterprise ops AI agent with safe command execution"
 readme = "README.md"
 requires-python = ">=3.11"
+
+# 默认 runtime 依赖：零 Rust，可装在 LoongArch64 Old World
+# 若要 Web 端，加 :web extra
+# 若要 MCP server 高级封装（FastMCP），加 :mcp-extra
+# 若要 dev tools（pytest/ruff），加 :dev extra
 dependencies = [
-    "openai>=1.30.0",
-    "mcp>=1.0.0",
-    "pydantic>=2.7.0",
-    "pyyaml>=6.0.1",
-    "python-dotenv>=1.0.0",
-    "aiosqlite>=0.20.0",
-    "croniter>=2.0.5",
-    "rich>=13.0.0",
-    "prompt_toolkit>=3.0.0",
-    "fastapi>=0.115.0,<1.0.0",
-    "uvicorn>=0.30.0,<1.0.0",
+    "pydantic>=1.10.13,<2",
+    "PyYAML>=6.0.1,<7",
+    "httpx>=0.23.0,<0.28",
+    "aiosqlite>=0.20",
+    "croniter>=2.0",
+    "python-dotenv>=1.0",
+    "rich>=13.7",
+    "prompt_toolkit>=3.0,<4",
+    "anyio>=4.0",
 ]
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=8.2.0",
-    "pytest-asyncio>=0.23.0",
-    "pytest-cov>=5.0.0",
-    "bandit>=1.7.9",
-    "black>=24.0.0",
-    "isort>=5.13.0",
-    "ruff>=0.4.0",
+web = [
+    "fastapi>=0.110,<1.0",
+    "uvicorn>=0.27,<1.0",
+    "httpx[sse]>=0.27,<0.28",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.7",
 ]
+mcp-extra = [
+    # FastMCP / mcp SDK（LoongArch Old World 不建议安装；New World 可用）
+    "mcp>=1.0",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "pytest-cov>=4.1",
+    # Linter / formatter 仅在 x86_64 / aarch64 开发机装
+    # "ruff>=0.4",
+    # "black>=24",
+    # "isort>=5.13",
+]
+all = ["ops-agent[web,mcp-extra,dev]"]
+
+[project.urls]
+"Source" = "https://github.com/Hcre/ops-agent"
+"Documentation" = "https://github.com/Hcre/ops-agent/blob/master/README.md"
 
 [project.scripts]
 ops = "ops_agent_cli:main"
@@ -40,3 +59,8 @@ ops-agent = "ops_agent_cli:main"
 [tool.setuptools]
 py-modules = ["config", "main", "ops_agent_cli"]
 packages = ["api", "core", "tools", "security", "perception", "managers", "rollback", "teams"]
+
+# Optional tool configs
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

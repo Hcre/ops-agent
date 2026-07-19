@@ -1,0 +1,22 @@
+# ops-agent LoongArch64 / Kylin V10/V11 默认依赖路径
+#
+# 这是 scripts/install-loongarch.sh 默认使用的依赖文件
+# 设计原则：零 Rust / 零 Cython / 避开 LoongArch Old World 编译坑
+#
+# 与 runtime.txt 关系：完全等价（runtime.txt 已经是零 Rust）
+# 这个文件独立存在是为了：
+#   1. 显式表达意图（让代码审查者一眼看出 LoongArch 路径）
+#   2. 未来若 runtime.txt 引入了某个 Rust 依赖，loongarch.txt 可显式排除
+#   3. 与 long-agent 的 requirements-loongarch.txt 风格一致
+#
+# 安装参数（install-loongarch.sh 用）：
+#   SKIP_CYTHON=1 pip install --no-binary PyYAML,pydantic -r requirements/loongarch.txt
+#   pip install --no-deps -e .
+
+-r runtime.txt
+
+# 不引入：
+#   - openai（用 core/llm_client.py 替代）
+#   - mcp SDK（用 tools/mcp_stdio_native.py 自建）
+#   - jiter / orjson / pydantic-core（Rust 扩展）
+#   - uvicorn[standard]（带 Rust extra）

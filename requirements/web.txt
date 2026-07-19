@@ -1,0 +1,14 @@
+# ops-agent Web 控制台额外依赖（LoongArch 友好）
+#
+# 仅在 --with-web 时安装；不强制
+# uvicorn 用标准版，不要 [standard]（避免 uvloop / httptools Rust 编译）
+
+-r runtime.txt
+
+fastapi>=0.110,<1.0       # Web 框架（纯 Python wheel）
+uvicorn>=0.27,<1.0        # ASGI server（标准版，无 Rust extra）
+httpx[sse]>=0.27,<0.28    # SSE 客户端（Web 模式推流用）
+jinja2>=3.1               # 模板（可选）
+python-multipart>=0.0.7   # 文件上传（可选）
+
+# 注：不要装 uvicorn[standard] / starlette[full] 等带 Rust extra 的版本

@@ -14,7 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from openai import AsyncOpenAI
+try:
+    from openai import AsyncOpenAI  # noqa: F401
+except ImportError:
+    # LoongArch 零 Rust 路径：用 httpx 自实现
+    from core.llm_client import AsyncOpenAI  # type: ignore[assignment]  # noqa: F401
 
 from config import AgentConfig
 

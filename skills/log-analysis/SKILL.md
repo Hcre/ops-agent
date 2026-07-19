@@ -33,3 +33,15 @@ last -n 20                       # 最近登录记录
 ## 注意事项
 - 日志文件只读，不需要确认
 - 大文件使用 tail/grep，避免 cat 整个文件
+
+## 动作清单（runtime，2026-07-19）
+
+可执行动作通过 `run_skill_action(skill="log-analysis", action=...)` 调用；底层实现在 `scripts/<platform>.py`。
+
+| 动作 | 风险 | 类型 | 平台 | 说明 |
+|---|---|---|---|---|
+| `system_errors` | LOW | read | linux/windows | 查询系统错误日志（journalctl / Get-WinEvent） |
+| `search_logs` | LOW | read | linux/windows | 按关键字在指定文件中搜索 |
+| `recent_logs` | LOW | read | linux/windows | 最近 N 条日志（按时间倒序） |
+
+**重要**：所有动作只读，不触发 PermissionManager，但写入 AuditLogger（phase=receive）以保审计闭环。

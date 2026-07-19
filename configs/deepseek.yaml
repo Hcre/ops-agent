@@ -1,0 +1,45 @@
+# configs/deepseek.yaml — DeepSeek 模型配置（生产）
+#
+# 用法：export OPSAGENT_CONFIG=$(pwd)/configs/deepseek.yaml
+#
+# 注意：API key 仅从环境变量读取（DEEPSEEK_API_KEY），不从 YAML 读取。
+
+model_profile: deepseek-r1
+
+llm:
+  transport: opsagent_httpx       # 使用 core/llm_client.py（httpx 实现）
+  base_url: https://api.deepseek.com/v1
+  model: deepseek-chat
+  timeout: 60.0
+  max_retries: 2
+
+security_reviewer_model: qwen3-8b
+
+# 运行模式：default / plan / auto
+mode: default
+
+# 沙箱 / 受限账户（由 install-loongarch.sh 创建）
+executor_account: opsagent
+
+# 审计
+audit:
+  db_path: /var/lib/ops-agent/audit.db
+  jsonl_path: /var/log/ops-agent/audit.jsonl
+  hmac_key_file: /etc/ops-agent/audit-hmac.key
+
+# MCP（自建 stdio server）
+mcp:
+  enabled: true
+  transport: stdio                # 不使用官方 mcp SDK；走 tools/mcp_stdio_native.py
+
+# Skill 系统
+skills:
+  enabled:
+    - disk-cleanup
+    - log-analysis
+    - process-management
+
+# 场景（PRD §2.2）
+scenarios:
+  enabled: true
+  output_dir: /var/log/ops-agent/scenarios

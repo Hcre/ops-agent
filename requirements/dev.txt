@@ -1,0 +1,15 @@
+# ops-agent 开发工具（仅开发期使用；生产 LoongArch 不装）
+#
+# LoongArch 上 pytest / pytest-asyncio 可装（wheel）
+# 但 ruff / black / isort 需要 Rust，**仅在 x86_64 / aarch64 开发机装**
+
+-r runtime.txt
+
+pytest>=8.0
+pytest-asyncio>=0.23
+pytest-cov>=4.1
+
+# 以下为开发机工具；LoongArch 默认不装（脚本里 --with-dev 才装）
+# ruff>=0.4
+# black>=24
+# isort>=5.13

@@ -27,3 +27,16 @@ find /var/log -name "*.gz" -mtime +7  # 7天前的压缩日志
 - 删除前必须创建快照
 - 数据库相关日志（mysql/postgres）需要 DBA 确认
 - 不要删除 /var/log/auth.log（安全审计）
+
+## 动作清单（runtime，2026-07-19）
+
+可执行动作通过 `run_skill_action(skill="disk-cleanup", action=...)` 调用；底层实现在 `scripts/<platform>.py`。
+
+| 动作 | 风险 | 类型 | 平台 | 说明 |
+|---|---|---|---|---|
+| `disk_usage` | LOW | read | linux/windows | 查询挂载点/卷使用率 |
+| `find_large_logs` | LOW | read | linux/windows | 查找大日志文件（默认 >10MB） |
+| `find_old_logs` | LOW | read | linux/windows | 查找 N 天前的旧日志 |
+| `cleanup_old_logs` | HIGH | write | linux/windows | 清理候选（dry_run 默认 True；真实删除走 exec_bash） |
+
+**重要**：所有 write 动作的 handler 默认返回候选列表，真实删除由调用方通过 `exec_bash` 触发，走 `PermissionManager` 二次确认与 `AuditLogger` 8-phase 记录。

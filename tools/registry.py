@@ -15,6 +15,7 @@ from .perception_tools import (
     get_system_snapshot,
 )
 from .skill_tools import load_skill
+from .skill_runner import run_skill_action
 
 ToolCategory = Literal["read", "file", "service", "unknown"]
 ToolSource = Literal["builtin", "mcp"]
@@ -215,6 +216,27 @@ class ToolRegistry:
             },
             "required": ["name"],
         }, category="read")
+
+        # Skill 执行（2026-07-19 windows-ops-p1）
+        self.register("run_skill_action", run_skill_action, {
+            "description": (
+                "执行 skill 目录中定义的可执行动作。"
+                "skill 为 skill 目录名（如 'disk-cleanup'），"
+                "action 为动作短名（如 'disk_usage'）。"
+                "Linux/Kylin/Windows 自动检测，平台不支持时显式 SKIP。"
+                "写动作触发 AuditLogger；HIGH/CRITICAL 风险标注但不替代 exec_bash 权限门。"
+            ),
+            "parameters": {
+                "skill":     {"type": "string", "description": "skill 目录名"},
+                "action":    {"type": "string", "description": "动作短名或完整名（skill.action）"},
+                "arguments": {
+                    "type": "object",
+                    "description": "传给 handler 的参数（key-value）",
+                    "properties": {},
+                },
+            },
+            "required": ["skill", "action"],
+        }, category="unknown")  # 真实 category 由 action.risk 决定；登记为 unknown 走全审
 
     # ── Schema 构建 ───────────────────────────────────────────────────────────
 
