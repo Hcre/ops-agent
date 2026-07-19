@@ -239,6 +239,7 @@ export const agentEventNames = [
 export const api = {
   health: () => request<Health>("/api/health"),
   config: () => request<PublicConfig>("/api/config"),
+  get: <T,>(path: string) => request<T>(path),
   tasks: () => request<{ items: Task[] }>("/api/tasks"),
   audit: () => request<AuditResponse>("/api/audit?limit=80"),
   operationsSnapshot: (force = false) =>

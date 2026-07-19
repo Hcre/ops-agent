@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Send,
   Server,
+  Settings as SettingsIcon,
   ShieldCheck,
   Terminal,
   X,
@@ -30,6 +31,7 @@ import remarkGfm from "remark-gfm";
 
 import { agentEventNames, api } from "./api";
 import { OperationsPage } from "./pages/OperationsPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import type {
   AgentEvent,
   AuditRecord,
@@ -40,7 +42,7 @@ import type {
   Task,
 } from "./api";
 
-type ViewId = "chat" | "operations";
+type ViewId = "chat" | "operations" | "settings";
 type ContextTab = "tasks" | "audit";
 
 interface ChatMessage {
@@ -58,6 +60,7 @@ const navItems: Array<{
 }> = [
   { id: "chat", label: "会话", icon: MessageSquare },
   { id: "operations", label: "运维态势", icon: LayoutDashboard },
+  { id: "settings", label: "系统设置", icon: SettingsIcon },
 ];
 
 const phaseLabels: Record<string, string> = {
@@ -454,7 +457,11 @@ function App() {
 
             <div>
               <span className="eyebrow">
-                {activeView === "chat" ? "会话工作区" : "OpsAgent 控制面"}
+                {activeView === "chat"
+                  ? "会话工作区"
+                  : activeView === "settings"
+                    ? "配置与状态"
+                    : "OpsAgent 控制面"}
               </span>
               <h1>{navItems.find((item) => item.id === activeView)?.label}</h1>
             </div>
@@ -508,6 +515,9 @@ function App() {
           )}
           {activeView === "operations" && (
             <OperationsPage tasks={tasks} audit={audit} />
+          )}
+          {activeView === "settings" && (
+            <SettingsPage />
           )}
         </div>
       </main>
