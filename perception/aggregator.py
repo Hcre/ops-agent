@@ -7,6 +7,9 @@ perception/aggregator.py — 上下文工程层（ContextBuilder）
 from __future__ import annotations
 
 import time
+import uuid
+from dataclasses import asdict
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from .collector import Collector, RawSnapshot
@@ -145,3 +148,149 @@ class PerceptionAggregator:
             ],
             "all_alerts_count": len(result.all_alerts),
         }
+
+
+def build_operations_snapshot(
+    raw: RawSnapshot,
+    result: PerceptionResult,
+    previous: RawSnapshot | None = None,
+) -> dict:
+    """Serialize a raw snapshot for the Web operations surface."""
+
+    def ratio(used: int, total: int) -> float | None:
+        if total <= 0:
+            return None
+        return round(used / total * 100, 2)
+
+    host = asdict(raw.host) if raw.host is not None else {
+        "hostname": "unknown",
+        "os_name": "unknown",
+        "os_version": "",
+        "kernel": "",
+        "architecture": "",
+        "uptime_seconds": None,
+        "cpu_count": 0,
+    }
+    memory_used = max(0, raw.mem_total_b - raw.mem_avail_b)
+    previous_networks = {
+        item.interface: item for item in (previous.networks if previous else [])
+    }
+    interval = raw.timestamp - previous.timestamp if previous else 0.0
+    interfaces = []
+    for item in raw.networks:
+        prior = previous_networks.get(item.interface)
+        rx_rate = tx_rate = None
+        if prior is not None and interval > 0:
+            rx_rate = round(max(0, item.rx_bytes - prior.rx_bytes) / interval, 2)
+            tx_rate = round(max(0, item.tx_bytes - prior.tx_bytes) / interval, 2)
+        interfaces.append({
+            "name": item.interface,
+            "state": item.status,
+            "rx_bytes": item.rx_bytes,
+            "tx_bytes": item.tx_bytes,
+            "rx_bytes_per_second": rx_rate,
+            "tx_bytes_per_second": tx_rate,
+            "errors": item.rx_errors + item.tx_errors,
+            "drops": item.rx_drops + item.tx_drops,
+        })
+
+    alerts = [
+        {
+            "level": alert.level,
+            "category": alert.category,
+            "message": alert.message,
+            "fingerprint": alert.fingerprint,
+            "evidence": alert.detail,
+        }
+        for alert in result.all_alerts
+    ]
+    if raw.failed_services:
+        alerts.append({
+            "level": "HIGH",
+            "category": "service",
+            "message": f"{len(raw.failed_services)} failed systemd service(s)",
+            "fingerprint": "failed-services",
+            "evidence": {"units": [item.unit for item in raw.failed_services[:10]]},
+        })
+
+    levels = {item["level"] for item in alerts}
+    section_values = [asdict(state) for state in raw.sections.values()]
+    if "CRITICAL" in levels:
+        overall_status = "critical"
+    elif "HIGH" in levels:
+        overall_status = "warning"
+    elif any(item["status"] != "ok" for item in section_values):
+        overall_status = "partial"
+    else:
+        overall_status = "healthy"
+
+    return {
+        "snapshot_id": str(uuid.uuid4()),
+        "sampled_at": datetime.fromtimestamp(
+            raw.timestamp, tz=timezone.utc
+        ).isoformat(),
+        "age_seconds": 0.0,
+        "stale": False,
+        "overall_status": overall_status,
+        "host": host,
+        "cpu": {
+            "usage_pct": raw.cpu_usage_pct,
+            "load_1m": raw.load_avg[0],
+            "load_5m": raw.load_avg[1],
+            "load_15m": raw.load_avg[2],
+            "cpu_count": host["cpu_count"],
+        },
+        "memory": {
+            "total_bytes": raw.mem_total_b,
+            "available_bytes": raw.mem_avail_b,
+            "used_bytes": memory_used,
+            "used_pct": ratio(memory_used, raw.mem_total_b),
+            "swap_total_bytes": raw.swap_total_b,
+            "swap_used_bytes": raw.swap_used_b,
+            "swap_used_pct": ratio(raw.swap_used_b, raw.swap_total_b),
+        },
+        "disks": [
+            {
+                "mount": item.mount,
+                "total_bytes": item.total_b,
+                "used_bytes": item.used_b,
+                "available_bytes": item.avail_b,
+                "used_pct": ratio(item.used_b, item.total_b),
+                "inode_total": item.inodes_total,
+                "inode_used": item.inodes_used,
+                "inode_used_pct": ratio(item.inodes_used, item.inodes_total),
+            }
+            for item in raw.disks
+        ],
+        "processes": [
+            {
+                "pid": item.pid,
+                "user": item.user,
+                "name": item.name,
+                "cpu_pct": item.cpu_pct,
+                "mem_pct": item.mem_pct,
+                "rss_bytes": item.mem_rss_kb * 1024,
+                "status": item.status,
+                "elapsed_seconds": item.elapsed_seconds,
+            }
+            for item in raw.processes
+        ],
+        "interfaces": interfaces,
+        "listeners": [asdict(item) for item in raw.listeners],
+        "logs": [
+            {"timestamp": None, "priority": "warning", "message": line, "source": "journalctl"}
+            for line in raw.log_errors
+        ],
+        "failed_services": [asdict(item) for item in raw.failed_services],
+        "alerts": alerts,
+        "sections": {name: asdict(state) for name, state in raw.sections.items()},
+        "collection_errors": [
+            {
+                "section": name,
+                "code": state.error_code or state.status,
+                "sanitized_message": state.message,
+            }
+            for name, state in raw.sections.items()
+            if state.status != "ok"
+        ],
+    }

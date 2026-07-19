@@ -69,6 +69,127 @@ export interface Session {
   }>;
 }
 
+export interface OperationsSection {
+  status: "ok" | "unavailable" | "error";
+  source: string;
+  error_code: string | null;
+  message: string | null;
+}
+
+export interface OperationsSnapshot {
+  snapshot_id: string;
+  sampled_at: string;
+  age_seconds: number;
+  stale: boolean;
+  overall_status: "critical" | "warning" | "partial" | "healthy";
+  host: {
+    hostname: string;
+    os_name: string;
+    os_version: string;
+    kernel: string;
+    architecture: string;
+    uptime_seconds: number | null;
+    cpu_count: number;
+  };
+  cpu: {
+    usage_pct: number | null;
+    load_1m: number;
+    load_5m: number;
+    load_15m: number;
+    cpu_count: number;
+  };
+  memory: {
+    total_bytes: number;
+    available_bytes: number;
+    used_bytes: number;
+    used_pct: number | null;
+    swap_total_bytes: number;
+    swap_used_bytes: number;
+    swap_used_pct: number | null;
+  };
+  disks: Array<{
+    mount: string;
+    total_bytes: number;
+    used_bytes: number;
+    available_bytes: number;
+    used_pct: number | null;
+    inode_total: number;
+    inode_used: number;
+    inode_used_pct: number | null;
+  }>;
+  processes: Array<{
+    pid: number;
+    user: string;
+    name: string;
+    cpu_pct: number;
+    mem_pct: number;
+    rss_bytes: number;
+    status: string;
+    elapsed_seconds: number | null;
+  }>;
+  interfaces: Array<{
+    name: string;
+    state: string;
+    rx_bytes: number;
+    tx_bytes: number;
+    rx_bytes_per_second: number | null;
+    tx_bytes_per_second: number | null;
+    errors: number;
+    drops: number;
+  }>;
+  listeners: Array<{
+    protocol: string;
+    local_address: string;
+    port: number | null;
+    process_name: string | null;
+    pid: number | null;
+    source: string;
+  }>;
+  logs: Array<{
+    timestamp: string | null;
+    priority: string;
+    message: string;
+    source: string;
+  }>;
+  failed_services: Array<{
+    unit: string;
+    load: string;
+    active: string;
+    sub: string;
+    description: string;
+  }>;
+  alerts: Array<{
+    level: string;
+    category: string;
+    message: string;
+    fingerprint: string;
+    evidence: Record<string, unknown>;
+  }>;
+  sections: Record<string, OperationsSection>;
+  collection_errors: Array<{
+    section: string;
+    code: string;
+    sanitized_message: string | null;
+  }>;
+}
+
+export interface OperationsCapabilities {
+  snapshot: boolean;
+  interpretation: boolean;
+  refresh_interval_seconds: number;
+  fresh_ttl_seconds: number;
+  sections: Record<string, OperationsSection>;
+  listener_fallback: string[];
+}
+
+export interface SnapshotInterpretation {
+  snapshot_id: string;
+  generated_at: string;
+  model_id: string;
+  markdown: string;
+  cached: boolean;
+}
+
 export interface MessageReceipt {
   session_id: string;
   request_id?: string;
@@ -120,6 +241,18 @@ export const api = {
   config: () => request<PublicConfig>("/api/config"),
   tasks: () => request<{ items: Task[] }>("/api/tasks"),
   audit: () => request<AuditResponse>("/api/audit?limit=80"),
+  operationsSnapshot: (force = false) =>
+    request<OperationsSnapshot>(
+      "/api/operations/snapshot" + (force ? "?force=true" : ""),
+    ),
+  operationsCapabilities: () =>
+    request<OperationsCapabilities>("/api/operations/capabilities"),
+  interpretSnapshot: (snapshotId: string, adminToken: string) =>
+    request<SnapshotInterpretation>("/api/operations/snapshot/interpret", {
+      method: "POST",
+      headers: { "X-Ops-Admin-Token": adminToken },
+      body: JSON.stringify({ snapshot_id: snapshotId }),
+    }),
   createSession: () =>
     request<Session>("/api/sessions", {
       method: "POST",

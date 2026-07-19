@@ -95,15 +95,18 @@ class PerceptionFilter:
     def process(self, snapshot: RawSnapshot) -> PerceptionResult:
         now = time.monotonic()
 
-        # 首次：建立基线，本轮不报告变化
+        # 首次只跳过变化检测；绝对阈值仍必须立即可见。
         if self._baseline is None:
-            self._baseline    = snapshot
+            self._baseline = snapshot
             self._baseline_ts = now
+            absolute_alerts = self._check_absolute(snapshot)
+            for alert in absolute_alerts:
+                self._last_alerted[alert.fingerprint] = now
             return PerceptionResult(
                 timestamp=snapshot.timestamp,
-                alerts=[],
-                all_alerts=[],
-                has_change=False,
+                alerts=absolute_alerts,
+                all_alerts=absolute_alerts,
+                has_change=bool(absolute_alerts),
                 baseline_age_s=0.0,
             )
 

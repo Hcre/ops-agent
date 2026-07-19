@@ -25,8 +25,11 @@ import {
 } from "lucide-react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import { agentEventNames, api } from "./api";
+import { OperationsPage } from "./pages/OperationsPage";
 import type {
   AgentEvent,
   AuditRecord,
@@ -37,7 +40,7 @@ import type {
   Task,
 } from "./api";
 
-type ViewId = "chat" | "overview" | "tasks" | "audit";
+type ViewId = "chat" | "operations";
 type ContextTab = "tasks" | "audit";
 
 interface ChatMessage {
@@ -54,9 +57,7 @@ const navItems: Array<{
   icon: typeof MessageSquare;
 }> = [
   { id: "chat", label: "会话", icon: MessageSquare },
-  { id: "overview", label: "运行概览", icon: LayoutDashboard },
-  { id: "tasks", label: "任务", icon: ListChecks },
-  { id: "audit", label: "审计", icon: FileClock },
+  { id: "operations", label: "运维态势", icon: LayoutDashboard },
 ];
 
 const phaseLabels: Record<string, string> = {
@@ -505,11 +506,9 @@ function App() {
               messageEndRef={messageEndRef}
             />
           )}
-          {activeView === "overview" && (
-            <Overview health={health} config={config} audit={audit} />
+          {activeView === "operations" && (
+            <OperationsPage tasks={tasks} audit={audit} />
           )}
-          {activeView === "tasks" && <TasksPage tasks={tasks} />}
-          {activeView === "audit" && <AuditPage audit={audit} />}
         </div>
       </main>
 
@@ -576,7 +575,21 @@ function ChatWorkspace({
                 <strong>{message.role === "assistant" ? "OpsAgent" : "你"}</strong>
                 <span>{message.time}</span>
               </div>
-              <div className="message-body">{message.content}</div>
+              <div
+                className={
+                  message.role === "assistant"
+                    ? "message-body markdown-body"
+                    : "message-body"
+                }
+              >
+                {message.role === "assistant" ? (
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {message.content}
+                  </ReactMarkdown>
+                ) : (
+                  message.content
+                )}
+              </div>
               {message.role === "assistant" && message.state === "ready" && (
                 <SystemReadiness
                   connected={Boolean(health)}

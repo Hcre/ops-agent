@@ -133,6 +133,36 @@ ops mcp
 | `/mcp status` | 查看 MCP 入口提示 |
 | `/exit` / `exit` | 退出 |
 
+### Skill 执行与场景（2026-07-19 P1）
+
+3 个 runtime skill（disk-cleanup / log-analysis / process-management）已从"文档手册"升级为"可执行"：
+
+- 通过工具 `run_skill_action(skill, action, arguments, ctx)` 调用
+- 每个 skill 在 `skills/<name>/scripts/{linux,windows}.py` 提供实现
+- 平台自动检测（`platform.system()`）；不支持时显式 SKIP
+- 写动作（cleanup / kill）触发 AuditLogger 8-phase 记录
+
+3 个运维场景入口（PRD §2.2）：
+
+```bash
+# 场景 A：主动运维（Proactive Ops，Cron 触发）
+python -m scenarios.scenario_a_proactive --threshold 80 --output tests/.scenario-runs/a1
+
+# 场景 B：响应式诊断（Reactive Diagnosis）
+python -m scenarios.scenario_b_reactive --query "check disk usage" --output tests/.scenario-runs/b1
+
+# 场景 C：计划清理（Planned Cleanup，强制快照）
+python -m scenarios.scenario_c_planned --path tests/.scenario-runs/c1/fake-logs \
+    --older-than-days 30 --output tests/.scenario-runs/c1 --yes
+```
+
+设计文档：`mydocs/specs/2026-07-19-windows-ops-p1-design.md`
+测试文档：`mydocs/specs/2026-07-19-windows-ops-p1-test-plan.md`
+测试报告：`mydocs/reports/2026-07-19-windows-ops-p1-test-report.md`
+
+> Kylin / LoongArch 端独立保留：`ops-agent-kylin-20260719-a93212e.tar.gz`
+> 与 `mydocs/specs/2026-07-19-kylin-readonly-scenario-harness-design.md`。
+
 ## 项目结构
 
 ```

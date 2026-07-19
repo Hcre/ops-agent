@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncIterator
 
+from api.operations import OperationsService
 from config import AgentConfig
 from core.agent_service import AgentService, AgentSessionBusy
 from managers.task_manager import TaskManager
@@ -51,6 +52,7 @@ class WebRuntime:
     def __init__(self, config: AgentConfig, agent_service_factory=AgentService) -> None:
         self.config = config
         self.task_manager = TaskManager(config)
+        self.operations = OperationsService(config)
         requested_mode = os.getenv("OPS_WEB_AGENT_MODE", "off").strip().lower()
         self.agent_mode = requested_mode if requested_mode in {"off", "readonly"} else "off"
         self._sessions: dict[str, WebSession] = {}
@@ -78,6 +80,8 @@ class WebRuntime:
                 "agent_execution": readonly_enabled,
                 "event_stream": readonly_enabled,
                 "command_execution": False,
+                "operations_snapshot": True,
+                "operations_interpretation": self.operations.interpretation_configured(),
             },
         }
 

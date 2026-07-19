@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.models import SessionCreateRequest, SessionMessageRequest
+from api.operations import create_operations_router
 from api.runtime import WebRuntime
 from config import AgentConfig
 from core.agent_service import AgentService, AgentSessionBusy
@@ -50,6 +51,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.runtime = runtime
+    app.include_router(create_operations_router())
 
     origins = os.getenv(
         "OPS_WEB_ORIGINS",
